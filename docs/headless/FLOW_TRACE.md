@@ -1,6 +1,6 @@
 # Flow trace: UI send → saved assistant message
 
-This document traces the **exact path** from a normal “send message” action in the SillyTavern UI through prompt assembly, backend generation, streaming, and chat persistence. It is intended for headless API design; see also [HEADLESS_PLAN.md](../../HEADLESS_PLAN.md).
+This document traces the **exact path** from a normal “send message” action in the SillyTavern UI through prompt assembly, backend generation, streaming, and chat persistence. It is intended for headless API design; see also [HEADLESS_PLAN.md](../../HEADLESS_PLAN.md) and [STORAGE_TRACE.md](./STORAGE_TRACE.md).
 
 **Scope:** Single-character chat, `main_api === 'openai'` (Chat Completions / OpenRouter / Claude / etc.), normal send (not group, not quiet/impersonate). Text-completion APIs (Kobold, TextGen, Novel) are summarized where they diverge.
 

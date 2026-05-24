@@ -1,0 +1,271 @@
+# Headless API (Phase 1)
+
+Minimal REST endpoints for character and chat storage without LLM generation, prompt building, or streaming.
+
+Related design docs:
+
+- [HEADLESS_PLAN.md](HEADLESS_PLAN.md)
+- [docs/headless/FLOW_TRACE.md](docs/headless/FLOW_TRACE.md)
+- [docs/headless/STORAGE_TRACE.md](docs/headless/STORAGE_TRACE.md)
+
+## Authentication
+
+Headless routes use the same session middleware as the rest of SillyTavern (`/api/*` after login).
+
+- **Single-user mode** (`enableUserAccounts: false`): no login required; requests run as `default-user`.
+- **Multi-user mode**: authenticate first (browser login or session cookie).
+- **CSRF**: GET requests work without a token. POST requests require a CSRF token unless the server was started with `--disableCsrf` or `npm run start:no-csrf`.
+
+Default server URL: `http://127.0.0.1:8000`
+
+## Character IDs
+
+- `characterId` is the avatar **PNG filename** (e.g. `Seraphina.png`).
+- It may contain dots and should be URL-encoded in path segments when needed.
+- Path traversal (`..`, `/`, `\`) is rejected.
+
+## External chat IDs
+
+Format: `{encodeURIComponent(characterId)}::{encodeURIComponent(chatBasename)}`
+
+Example:
+
+```
+Seraphina.png::Seraphina%20-%202024-5-24%4012h30m00s000ms
+```
+
+Helpers (server-side): `encodeChatId`, `decodeChatId`, `assertSafeCharacterId`, `assertSafeChatBasename` in `src/endpoints/headless/ids.js`.
+
+Filesystem paths are never returned in API responses.
+
+---
+
+## Endpoints
+
+### GET `/api/headless/health`
+
+**Response**
+
+```json
+{
+  "ok": true,
+  "mode": "headless",
+  "version": "1.18.0"
+}
+```
+
+`version` is included when readable from `package.json`.
+
+---
+
+### GET `/api/headless/characters`
+
+List normalized characters for the current user.
+
+**Response** — array of:
+
+```json
+{
+  "id": "Seraphina.png",
+  "name": "Seraphina",
+  "avatar": "Seraphina.png",
+  "description": "...",
+  "personality": "...",
+  "scenario": "...",
+  "first_mes": "...",
+  "mes_example": "...",
+  "tags": ["tag1"]
+}
+```
+
+---
+
+### GET `/api/headless/characters/:characterId`
+
+Return one normalized character. **404** if the PNG is missing.
+
+---
+
+### GET `/api/headless/characters/:characterId/chats`
+
+List chats for a character.
+
+**Response**
+
+```json
+{
+  "characterId": "Seraphina.png",
+  "chats": [
+    {
+      "id": "Seraphina.png::Seraphina%20-%202024-5-24%4012h30m00s000ms",
+      "fileName": "Seraphina - 2024-5-24@12h30m00s000ms",
+      "title": "Seraphina - 2024-5-24@12h30m00s000ms",
+      "lastModified": "2024-05-24T12:30:00.000Z",
+      "messageCount": 3
+    }
+  ]
+}
+```
+
+---
+
+### POST `/api/headless/characters/:characterId/chats`
+
+Create a new JSONL chat compatible with the SillyTavern UI.
+
+**Body**
+
+```json
+{
+  "title": "optional title"
+}
+```
+
+If `title` is omitted, the basename follows UI convention: `{character.name} - {humanizedDateTime()}`.
+
+The server:
+
+1. Writes `{DATA_ROOT}/{handle}/chats/{characterBasename}/{chatBasename}.jsonl`
+2. Sets line 0 to a standard chat header (`chat_metadata`, `user_name`, `character_name`)
+3. Inserts `first_mes` as the first assistant message when present (no regex pass — see limitations)
+4. Updates the character card `chat` field (same as UI after **New Chat**)
+
+**Response** `201`
+
+```json
+{
+  "ok": true,
+  "chat": {
+    "id": "Seraphina.png::My%20Session",
+    "characterId": "Seraphina.png",
+    "title": "My Session",
+    "metadata": { "integrity": "...", "title": "My Session" },
+    "messages": [
+      {
+        "role": "assistant",
+        "name": "Seraphina",
+        "content": "Hello!",
+        "sendDate": 1716556200000,
+        "raw": { }
+      }
+    ]
+  }
+}
+```
+
+---
+
+### GET `/api/headless/chats/:chatId`
+
+Load a chat by external `chatId`. **404** if missing.
+
+**Response**
+
+```json
+{
+  "id": "Seraphina.png::My%20Session",
+  "characterId": "Seraphina.png",
+  "title": "My Session",
+  "metadata": { "integrity": "..." },
+  "messages": [
+    {
+      "role": "assistant",
+      "name": "Seraphina",
+      "content": "Hello!",
+      "sendDate": 1716556200000,
+      "raw": { }
+    }
+  ]
+}
+```
+
+---
+
+## curl examples
+
+Replace host/port and character names for your install.
+
+```bash
+# Health
+curl -s http://127.0.0.1:8000/api/headless/health | jq
+
+# List characters
+curl -s http://127.0.0.1:8000/api/headless/characters | jq
+
+# Get one character (URL-encode if needed)
+curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png' | jq
+
+# List chats for a character
+curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq
+
+# Create chat (CSRF disabled example)
+curl -s -X POST 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Headless test chat"}' | jq
+
+# Load chat (encode the full chatId in the URL)
+CHAT_ID='Seraphina.png::Headless%20test%20chat'
+curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
+```
+
+With CSRF enabled, obtain a token from the browser session:
+
+```bash
+TOKEN=$(curl -s -c cookies.txt http://127.0.0.1:8000/csrf-token | jq -r .token)
+curl -s -X POST 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' \
+  -b cookies.txt \
+  -H "X-CSRF-Token: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Headless test chat"}' | jq
+```
+
+---
+
+## Running the server
+
+```bash
+npm run start
+```
+
+For local automation without CSRF:
+
+```bash
+npm run start:no-csrf
+```
+
+---
+
+## Current limitations (Phase 1)
+
+| Area | Status |
+|------|--------|
+| LLM generation | Not implemented |
+| Prompt building | Not implemented |
+| Streaming | Not implemented |
+| Append/save messages | Not implemented (create + read only) |
+| `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
+| World info / extensions | Not applied |
+| Group chats | Not supported |
+| API key auth | Not implemented (session/default user only) |
+| Message POST concurrency | Lock helper exists; only used on create chat today |
+
+---
+
+## Tests
+
+Unit tests for chat/character id helpers:
+
+```bash
+cd tests && npm run test:unit -- headless-ids.test.js
+```
+
+---
+
+## Manual verification checklist
+
+1. `GET /api/headless/health` returns `{ ok: true, mode: "headless" }`.
+2. `GET /api/headless/characters` lists PNG characters under your data directory.
+3. `GET /api/headless/characters/:id` returns 404 for unknown PNGs.
+4. `POST .../chats` creates a `.jsonl` file under `data/default-user/chats/{basename}/`.
+5. Open SillyTavern UI — the new chat appears in the character's chat list.
+6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.

@@ -2,7 +2,7 @@
 
 This document analyzes the SillyTavern codebase to support a **headless RP API mode**: server-side endpoints for external clients while keeping the existing UI intact. No code changes are proposed here—only architecture and a minimal rollout plan.
 
-For a step-by-step trace of the UI “send message” → saved assistant reply path, see [docs/headless/FLOW_TRACE.md](docs/headless/FLOW_TRACE.md).
+For detailed traces, see [docs/headless/FLOW_TRACE.md](docs/headless/FLOW_TRACE.md) (generation path) and [docs/headless/STORAGE_TRACE.md](docs/headless/STORAGE_TRACE.md) (character/chat persistence).
 
 ---
 
