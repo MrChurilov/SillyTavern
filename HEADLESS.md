@@ -62,8 +62,6 @@ Filesystem paths are never returned in API responses.
 
 List normalized characters for the current user. **Read-only**; uses the same PNG processing as `POST /api/characters/all`.
 
-**Phase 1.2:** list only. `GET /api/headless/characters/:characterId` is not implemented yet.
-
 **Response**
 
 ```json
@@ -97,9 +95,54 @@ curl -s http://127.0.0.1:8000/api/headless/characters | jq
 
 ### GET `/api/headless/characters/:characterId`
 
-Return one normalized character. **404** if the PNG is missing.
+Return one normalized character by PNG filename (`characterId`). URL-encode the path segment when the filename contains spaces or special characters.
 
-**Not implemented in Phase 1.2** (next phase).
+**Response**
+
+```json
+{
+  "ok": true,
+  "character": {
+    "id": "Seraphina.png",
+    "name": "Seraphina",
+    "avatar": "Seraphina.png",
+    "description": "...",
+    "personality": "...",
+    "scenario": "...",
+    "first_mes": "...",
+    "mes_example": "...",
+    "tags": []
+  }
+}
+```
+
+**404** (missing PNG or unreadable card):
+
+```json
+{
+  "ok": false,
+  "error": "Character not found"
+}
+```
+
+**400** (invalid id — not a `.png` filename, path traversal, or slashes):
+
+```json
+{
+  "ok": false,
+  "error": "Invalid character id"
+}
+```
+
+**curl**
+
+```bash
+# Simple filename
+curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png' | jq
+
+# URL-encoded filename (e.g. "My Character.png")
+curl -s 'http://127.0.0.1:8000/api/headless/characters/My%20Character.png' | jq
+```
 
 ---
 
@@ -257,7 +300,7 @@ npm run start:no-csrf
 | Area | Status |
 |------|--------|
 | Character list (`GET /characters`) | Implemented (read-only) |
-| Single character (`GET /characters/:id`) | Not implemented (next phase) |
+| Single character (`GET /characters/:id`) | Implemented (read-only) |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |

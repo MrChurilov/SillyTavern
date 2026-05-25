@@ -1,6 +1,6 @@
 import express from 'express';
 
-import { listHeadlessCharacters } from './characters.js';
+import { assertSafeCharacterId, getHeadlessCharacter, listHeadlessCharacters } from './characters.js';
 
 export const router = express.Router();
 
@@ -17,6 +17,34 @@ router.get('/characters', async (req, res) => {
         res.status(500).json({
             ok: false,
             error: 'Failed to list characters',
+        });
+    }
+});
+
+router.get('/characters/:characterId', async (req, res) => {
+    try {
+        const safeId = assertSafeCharacterId(req.params.characterId);
+        if (!safeId) {
+            return res.status(400).json({
+                ok: false,
+                error: 'Invalid character id',
+            });
+        }
+
+        const character = await getHeadlessCharacter(req.user.directories, safeId);
+        if (!character) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Character not found',
+            });
+        }
+
+        res.json({ ok: true, character });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({
+            ok: false,
+            error: 'Failed to load character',
         });
     }
 });
