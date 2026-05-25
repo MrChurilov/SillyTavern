@@ -8,6 +8,11 @@ import { trySaveChat } from '../chats.js';
 import { humanizedDateTime, sanitizeSafeCharacterReplacements, tryParse } from '../../util.js';
 
 import { assertSafeCharacterId, getHeadlessCharacter } from './characters.js';
+import {
+    getCharacterCreateChatLockKey,
+    getChatLockKey,
+    withHeadlessLock,
+} from './locks.js';
 
 /**
  * @param {{ characterId: string, chatFile: string }} params
@@ -387,7 +392,7 @@ function buildHeadlessFirstMessage(character) {
  * @param {{ title?: string, handle: string }} options
  * @returns {Promise<'not_found' | { chat: object }>}
  */
-export async function createHeadlessCharacterChat(directories, characterId, { title, handle }) {
+export async function createHeadlessCharacterChatUnlocked(directories, characterId, { title, handle }) {
     const character = await getHeadlessCharacter(directories, characterId);
     if (!character) {
         return 'not_found';
@@ -433,6 +438,18 @@ export async function createHeadlessCharacterChat(directories, characterId, { ti
     }
 
     return loaded;
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} characterId Safe PNG filename
+ * @param {{ title?: string, handle: string }} options
+ * @returns {Promise<'not_found' | { chat: object }>}
+ */
+export async function createHeadlessCharacterChat(directories, characterId, { title, handle }) {
+    return withHeadlessLock(getCharacterCreateChatLockKey(characterId), () =>
+        createHeadlessCharacterChatUnlocked(directories, characterId, { title, handle }),
+    );
 }
 
 /**
@@ -616,7 +633,7 @@ function buildHeadlessAssistantMessage({ content, characterName, model, provider
  * @param {{ message: unknown, userName?: string, handle: string }} options
  * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | 'invalid_message' | { chat: object, message: object }>}
  */
-export async function appendHeadlessUserMessage(directories, chatId, { message, userName, handle }) {
+export async function appendHeadlessUserMessageUnlocked(directories, chatId, { message, userName, handle }) {
     if (typeof message !== 'string' || message.trim().length === 0) {
         return 'invalid_message';
     }
@@ -656,10 +673,22 @@ export async function appendHeadlessUserMessage(directories, chatId, { message, 
 /**
  * @param {import('../../users.js').UserDirectoryList} directories
  * @param {string} chatId External base64url chat id
+ * @param {{ message: unknown, userName?: string, handle: string }} options
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | 'invalid_message' | { chat: object, message: object }>}
+ */
+export async function appendHeadlessUserMessage(directories, chatId, options) {
+    return withHeadlessLock(getChatLockKey(chatId), () =>
+        appendHeadlessUserMessageUnlocked(directories, chatId, options),
+    );
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
  * @param {{ content: string, characterName: string, model: string, providerType?: string, genStarted: string, genFinished: string, handle: string }} options
  * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | { chat: object, message: object }>}
  */
-export async function appendHeadlessAssistantMessage(directories, chatId, { content, characterName, model, providerType, genStarted, genFinished, handle }) {
+export async function appendHeadlessAssistantMessageUnlocked(directories, chatId, { content, characterName, model, providerType, genStarted, genFinished, handle }) {
     const target = await resolveHeadlessChatWriteTarget(directories, chatId);
     if (typeof target === 'string') {
         return target;
@@ -696,4 +725,16 @@ export async function appendHeadlessAssistantMessage(directories, chatId, { cont
         chat: loaded.chat,
         message: normalizeHeadlessMessageResponse(rawAssistantMessage),
     };
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
+ * @param {{ content: string, characterName: string, model: string, providerType?: string, genStarted: string, genFinished: string, handle: string }} options
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | { chat: object, message: object }>}
+ */
+export async function appendHeadlessAssistantMessage(directories, chatId, options) {
+    return withHeadlessLock(getChatLockKey(chatId), () =>
+        appendHeadlessAssistantMessageUnlocked(directories, chatId, options),
+    );
 }

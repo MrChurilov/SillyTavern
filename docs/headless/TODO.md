@@ -52,4 +52,4 @@
 - World info is not applied
 - Memory/vectors are not applied
 - No group chats yet
-- Add per-chat write lock before concurrent production use
+- [x] Per-chat write lock (in-memory; single Node process)

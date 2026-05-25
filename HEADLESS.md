@@ -873,7 +873,9 @@ npm run start:no-csrf
 | World info / extensions | Not applied |
 | Group chats | Not supported |
 | API key auth | Not implemented (session/default user only) |
-| Per-chat write lock | Not implemented |
+| Per-chat write lock | Implemented (in-memory per chat/character) |
+
+Headless write endpoints use in-memory per-chat locks. This protects one Node process only; multi-process deployments need external locking.
 
 ---
 
