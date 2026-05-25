@@ -14,8 +14,10 @@
 - [x] append user message
 - [x] debug prompt
 - [x] dry-run generation
-- persistent assistant reply
+- [x] persistent assistant reply
 - streaming
+- Add transaction/rollback or explicit failed-generation marker if provider fails after user message append
+- Add token usage logging later
 
 ### Provider / generation (later)
 
@@ -46,4 +48,4 @@
 - World info is not applied
 - Memory/vectors are not applied
 - No group chats yet
-- Add per-chat write lock before write endpoints are used concurrently.
+- Add per-chat write lock before concurrent production use

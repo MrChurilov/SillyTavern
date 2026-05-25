@@ -568,6 +568,139 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 ---
 
+### POST `/api/headless/chats/:chatId/generate`
+
+Persistent generation: optionally save a user message, call an OpenAI-compatible provider, **save the assistant reply** to the JSONL chat, and return the updated chat. Same provider model as [generate-dry-run](#post-apiheadlesschatschatidgenerate-dry-run) (OpenRouter, LM Studio, other `/v1` endpoints).
+
+**Body**
+
+```json
+{
+  "message": "What is my next order?",
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:1234/v1",
+    "apiKey": "",
+    "model": "local-model"
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  }
+}
+```
+
+**OpenRouter** example:
+
+```json
+{
+  "message": "What is my next order?",
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKey": "sk-or-...",
+    "model": "google/gemma-2-27b-it"
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  }
+}
+```
+
+**Flow**
+
+1. If `message` is present in the body (non-empty string), append it as a saved user line, then build the prompt from the reloaded chat.
+2. If `message` is omitted, build the prompt from the current saved chat only.
+3. Call `{baseUrl}/chat/completions` with `stream: false`.
+4. Append the assistant reply to the same JSONL file.
+
+If the user message is saved but the LLM call fails (502), the user line **remains saved**. If generation succeeds but assistant save fails, the response is 500.
+
+Omit `message` from the body to generate from existing history only. If `message` is present but whitespace-only, returns 400.
+
+**Response** `200`
+
+```json
+{
+  "ok": true,
+  "userMessage": {
+    "role": "user",
+    "name": "User",
+    "content": "What is my next order?",
+    "sendDate": "2026-05-25T16:00:00.000Z"
+  },
+  "assistantMessage": {
+    "role": "assistant",
+    "name": "Seraphina",
+    "content": "...",
+    "sendDate": "2026-05-25T16:00:05.000Z"
+  },
+  "chat": {
+    "id": "eyJjaGFyYWN0ZXJJZCI6...",
+    "characterId": "Seraphina.png",
+    "fileName": "...",
+    "title": "...",
+    "metadata": {},
+    "messages": []
+  },
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:1234/v1",
+    "model": "local-model"
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  },
+  "debug": {
+    "saved": true,
+    "stream": false,
+    "promptMode": "simple-headless-v1",
+    "limitations": []
+  }
+}
+```
+
+`userMessage` is `null` when no `message` was sent in the request.
+
+**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+
+**400** — invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
+
+**400** — `message` key present but empty/whitespace: `{ "ok": false, "error": "Message is required" }`
+
+**404** — character or chat missing: `{ "ok": false, "error": "Character not found" }` / `{ "ok": false, "error": "Chat not found" }`
+
+**502** — provider failure: `{ "ok": false, "error": "LLM provider request failed" }`
+
+**500** — save or other failure: `{ "ok": false, "error": "Generation failed" }`
+
+**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
+
+```bash
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "message": "What is my next order?",
+    "provider": {
+      "type": "openai-compatible",
+      "baseUrl": "http://127.0.0.1:1234/v1",
+      "apiKey": "",
+      "model": "local-model"
+    },
+    "settings": { "temperature": 0.9, "top_p": 0.9, "max_tokens": 512 }
+  }' | jq
+```
+
+Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
+
+---
+
 ## curl examples
 
 Replace host/port and character names for your install.
@@ -606,6 +739,11 @@ curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/debug-promp
 
 # Dry-run generation (LM Studio / OpenRouter / any OpenAI-compatible /v1)
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"},"settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
+
+# Persistent generation (saves user + assistant messages)
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate" \
   -H 'Content-Type: application/json' \
   -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"},"settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
 ```
@@ -649,9 +787,8 @@ npm run start:no-csrf
 | Append/save user messages (`POST /chats/:chatId/messages`) | Implemented (user only; no LLM) |
 | Debug prompt (`POST /chats/:chatId/debug-prompt`) | Implemented (`simple-headless-v1`; read-only) |
 | Dry-run generation (`POST /chats/:chatId/generate-dry-run`) | Implemented (OpenAI-compatible; no save) |
-| Persistent assistant reply | Not implemented |
+| Persistent generation (`POST /chats/:chatId/generate`) | Implemented (saves assistant; optional user message) |
 | Character card active `chat` field | Not updated on create |
-| LLM generation (saved to chat) | Not implemented |
 | Prompt building | Simple headless only; full UI PromptManager parity not implemented |
 | Streaming | Not implemented |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
@@ -683,3 +820,4 @@ cd tests && npm run test:unit -- headless-ids.test.js
 7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
 8. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
 9. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with LM Studio or OpenRouter `baseUrl`.
+10. `POST /api/headless/chats/:chatId/generate` saves assistant reply; reload chat in UI; user line persists if provider fails after user append.

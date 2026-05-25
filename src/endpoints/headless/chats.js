@@ -515,17 +515,12 @@ function normalizeHeadlessMessageResponse(rawMessage) {
 /**
  * @param {import('../../users.js').UserDirectoryList} directories
  * @param {string} chatId External base64url chat id
- * @param {{ message: unknown, userName?: string, handle: string }} options
- * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | 'invalid_message' | { chat: object, message: object }>}
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | { characterId: string, chatFile: string, chatFilePath: string, cardName: string }>}
  */
-export async function appendHeadlessUserMessage(directories, chatId, { message, userName, handle }) {
+async function resolveHeadlessChatWriteTarget(directories, chatId) {
     const decoded = decodeChatId(chatId);
     if (!decoded) {
         return 'invalid_chat_id';
-    }
-
-    if (typeof message !== 'string' || message.trim().length === 0) {
-        return 'invalid_message';
     }
 
     const { characterId, chatFile } = decoded;
@@ -550,21 +545,102 @@ export async function appendHeadlessUserMessage(directories, chatId, { message, 
         return 'chat_not_found';
     }
 
-    let content;
+    return {
+        characterId,
+        chatFile,
+        chatFilePath,
+        cardName: path.parse(characterId).name,
+    };
+}
+
+/**
+ * @param {string} chatFilePath
+ * @returns {Promise<'chat_not_found' | { metadata: object, rawMessages: object[] }>}
+ */
+async function readHeadlessChatRaw(chatFilePath) {
     try {
-        content = await fs.promises.readFile(chatFilePath, 'utf8');
+        const content = await fs.promises.readFile(chatFilePath, 'utf8');
+        return parseHeadlessJsonlRaw(content);
     } catch (err) {
-        console.warn('Could not read headless chat file:', chatFile, err?.message ?? err);
+        console.warn('Could not read headless chat file:', path.basename(chatFilePath), err?.message ?? err);
+        return 'chat_not_found';
+    }
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {{ chatFilePath: string, cardName: string, handle: string, metadata: object, rawMessages: object[], newLine: object }} params
+ */
+async function saveHeadlessChatLines(directories, { chatFilePath, cardName, handle, metadata, rawMessages, newLine }) {
+    const chatData = [metadata, ...rawMessages, newLine];
+    await trySaveChat(chatData, chatFilePath, true, handle, cardName, directories.backups);
+}
+
+/**
+ * @param {{ content: string, characterName: string, model: string, providerType?: string, genStarted: string, genFinished: string }} params
+ * @returns {object}
+ */
+function buildHeadlessAssistantMessage({ content, characterName, model, providerType, genStarted, genFinished }) {
+    const sendDate = genFinished;
+    const extra = {
+        api: providerType ?? 'headless',
+        model,
+    };
+
+    return {
+        extra,
+        name: characterName,
+        is_user: false,
+        is_system: false,
+        send_date: sendDate,
+        mes: content,
+        title: '',
+        gen_started: genStarted,
+        gen_finished: genFinished,
+        swipes: [content],
+        swipe_id: 0,
+        swipe_info: [
+            {
+                send_date: sendDate,
+                gen_started: genStarted,
+                gen_finished: genFinished,
+                extra: { ...extra },
+            },
+        ],
+    };
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
+ * @param {{ message: unknown, userName?: string, handle: string }} options
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | 'invalid_message' | { chat: object, message: object }>}
+ */
+export async function appendHeadlessUserMessage(directories, chatId, { message, userName, handle }) {
+    if (typeof message !== 'string' || message.trim().length === 0) {
+        return 'invalid_message';
+    }
+
+    const target = await resolveHeadlessChatWriteTarget(directories, chatId);
+    if (typeof target === 'string') {
+        return target;
+    }
+
+    const raw = await readHeadlessChatRaw(target.chatFilePath);
+    if (raw === 'chat_not_found') {
         return 'chat_not_found';
     }
 
-    const { metadata, rawMessages } = parseHeadlessJsonlRaw(content);
-    const resolvedUserName = resolveHeadlessUserName(metadata, userName);
+    const resolvedUserName = resolveHeadlessUserName(raw.metadata, userName);
     const rawUserMessage = buildHeadlessUserMessage(resolvedUserName, message);
-    const chatData = [metadata, ...rawMessages, rawUserMessage];
-    const cardName = path.parse(characterId).name;
 
-    await trySaveChat(chatData, chatFilePath, true, handle, cardName, directories.backups);
+    await saveHeadlessChatLines(directories, {
+        ...target,
+        handle,
+        metadata: raw.metadata,
+        rawMessages: raw.rawMessages,
+        newLine: rawUserMessage,
+    });
 
     const loaded = await loadHeadlessChat(directories, chatId);
     if (loaded === 'invalid_chat_id' || loaded === 'character_not_found' || loaded === 'chat_not_found') {
@@ -574,5 +650,50 @@ export async function appendHeadlessUserMessage(directories, chatId, { message, 
     return {
         chat: loaded.chat,
         message: normalizeHeadlessMessageResponse(rawUserMessage),
+    };
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
+ * @param {{ content: string, characterName: string, model: string, providerType?: string, genStarted: string, genFinished: string, handle: string }} options
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | { chat: object, message: object }>}
+ */
+export async function appendHeadlessAssistantMessage(directories, chatId, { content, characterName, model, providerType, genStarted, genFinished, handle }) {
+    const target = await resolveHeadlessChatWriteTarget(directories, chatId);
+    if (typeof target === 'string') {
+        return target;
+    }
+
+    const raw = await readHeadlessChatRaw(target.chatFilePath);
+    if (raw === 'chat_not_found') {
+        return 'chat_not_found';
+    }
+
+    const rawAssistantMessage = buildHeadlessAssistantMessage({
+        content,
+        characterName,
+        model,
+        providerType,
+        genStarted,
+        genFinished,
+    });
+
+    await saveHeadlessChatLines(directories, {
+        ...target,
+        handle,
+        metadata: raw.metadata,
+        rawMessages: raw.rawMessages,
+        newLine: rawAssistantMessage,
+    });
+
+    const loaded = await loadHeadlessChat(directories, chatId);
+    if (loaded === 'invalid_chat_id' || loaded === 'character_not_found' || loaded === 'chat_not_found') {
+        throw new Error('Failed to load chat after append');
+    }
+
+    return {
+        chat: loaded.chat,
+        message: normalizeHeadlessMessageResponse(rawAssistantMessage),
     };
 }
