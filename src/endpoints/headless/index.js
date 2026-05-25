@@ -13,7 +13,7 @@ import {
     generateOpenAICompatibleChatCompletion,
     HeadlessProviderRequestError,
     normalizeGenerationSettings,
-    normalizeOpenAICompatibleProvider,
+    resolveHeadlessProvider,
     sanitizeProviderForResponse,
     sanitizeSettingsForResponse,
 } from './generation.js';
@@ -27,7 +27,7 @@ router.get('/health', (req, res) => {
 
 router.post('/chats/:chatId/generate', async (req, res) => {
     try {
-        const provider = normalizeOpenAICompatibleProvider(req.body?.provider);
+        const provider = resolveHeadlessProvider(req.body?.provider);
         if (!provider) {
             return res.status(400).json({
                 ok: false,
@@ -180,7 +180,7 @@ router.post('/chats/:chatId/generate', async (req, res) => {
 
 router.post('/chats/:chatId/generate-dry-run', async (req, res) => {
     try {
-        const provider = normalizeOpenAICompatibleProvider(req.body?.provider);
+        const provider = resolveHeadlessProvider(req.body?.provider);
         if (!provider) {
             return res.status(400).json({
                 ok: false,

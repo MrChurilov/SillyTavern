@@ -58,6 +58,42 @@ export function normalizeOpenAICompatibleProvider(provider) {
 }
 
 /**
+ * Build provider config from HEADLESS_PROVIDER_* environment variables.
+ * @returns {{ type: string, baseUrl: string, apiKey: string, model: string } | null}
+ */
+export function getDefaultHeadlessProviderFromEnv() {
+    const baseUrl = process.env.HEADLESS_PROVIDER_BASE_URL?.trim();
+    const model = process.env.HEADLESS_PROVIDER_MODEL?.trim();
+
+    if (!baseUrl || !model) {
+        return null;
+    }
+
+    const type = process.env.HEADLESS_PROVIDER_TYPE?.trim() || 'openai-compatible';
+    const apiKey = process.env.HEADLESS_PROVIDER_API_KEY ?? '';
+
+    return normalizeOpenAICompatibleProvider({
+        type,
+        baseUrl,
+        model,
+        apiKey: typeof apiKey === 'string' ? apiKey : '',
+    });
+}
+
+/**
+ * Resolve provider from request body or environment defaults.
+ * @param {unknown} requestProvider req.body.provider when present
+ * @returns {{ type: string, baseUrl: string, apiKey: string, model: string } | null}
+ */
+export function resolveHeadlessProvider(requestProvider) {
+    if (requestProvider != null && typeof requestProvider === 'object') {
+        return normalizeOpenAICompatibleProvider(requestProvider);
+    }
+
+    return getDefaultHeadlessProviderFromEnv();
+}
+
+/**
  * @param {unknown} settings
  * @returns {{ temperature: number, top_p: number, max_tokens: number, stream: false }}
  */

@@ -19,6 +19,45 @@ Headless routes use the same session middleware as the rest of SillyTavern (`/ap
 
 Default server URL: `http://127.0.0.1:8000`
 
+## Default provider env config
+
+For local development, `POST .../generate-dry-run` and `POST .../generate` can omit `provider` in the request body when these environment variables are set on the server process. `body.provider` always overrides env when present.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `HEADLESS_PROVIDER_BASE_URL` | Yes (with model) | OpenAI-compatible API root, e.g. `http://127.0.0.1:1234/v1` or `https://openrouter.ai/api/v1` |
+| `HEADLESS_PROVIDER_MODEL` | Yes (with base URL) | Model id passed to `chat/completions` |
+| `HEADLESS_PROVIDER_TYPE` | No | Defaults to `openai-compatible` when base URL and model are set |
+| `HEADLESS_PROVIDER_API_KEY` | No | Bearer token; may be empty for local LM Studio |
+
+`HEADLESS_PROVIDER_API_KEY` is never logged or returned in API responses. Provider config is not stored in chat files.
+
+**LM Studio example**
+
+```bash
+export HEADLESS_PROVIDER_TYPE=openai-compatible
+export HEADLESS_PROVIDER_BASE_URL=http://127.0.0.1:1234/v1
+export HEADLESS_PROVIDER_MODEL=local-model
+export HEADLESS_PROVIDER_API_KEY=
+npm run start:no-csrf
+```
+
+**OpenRouter example**
+
+```bash
+export HEADLESS_PROVIDER_TYPE=openai-compatible
+export HEADLESS_PROVIDER_BASE_URL=https://openrouter.ai/api/v1
+export HEADLESS_PROVIDER_MODEL=google/gemma-2-27b-it
+export HEADLESS_PROVIDER_API_KEY=sk-or-...
+npm run start:no-csrf
+```
+
+**Manual checks**
+
+1. With env configured, `generate-dry-run` works with a body containing only `message` and/or `settings` (no `provider`).
+2. With `body.provider` present, the request provider overrides env.
+3. Response `provider` object never includes `apiKey`.
+
 ## Character IDs
 
 - `characterId` is the avatar **PNG filename** (e.g. `Seraphina.png`).
@@ -447,7 +486,7 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 Generate one assistant reply via an **OpenAI-compatible** `POST /v1/chat/completions` endpoint. Supports **OpenRouter**, **LM Studio**, and other local or hosted `/v1` servers. **Does not** save user or assistant messages to disk.
 
-Provider config is sent per request (not stored server-side). `apiKey` is never returned in responses.
+Provider config may be sent per request or supplied via [default provider env config](#default-provider-env-config) when `provider` is omitted. Config is not stored server-side or in chat files. `apiKey` is never returned in responses.
 
 **Body**
 
@@ -487,6 +526,7 @@ Provider config is sent per request (not stored server-side). `apiKey` is never 
 }
 ```
 
+- `provider` — optional when env defaults are configured; otherwise required.
 - `provider.type` must be `"openai-compatible"`.
 - `provider.baseUrl` — API root including `/v1` if required (trailing slash trimmed). Request URL: `{baseUrl}/chat/completions`.
 - `provider.model` — model id for the provider.
@@ -546,22 +586,21 @@ Defaults when settings are omitted: `temperature` 0.9, `top_p` 0.9, `max_tokens`
 
 **500** — other failure: `{ "ok": false, "error": "Generation failed" }`
 
-**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`; LM Studio listening on port 1234):
+**curl** (with CSRF disabled and env defaults configured; LM Studio on port 1234):
 
 ```bash
 CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "message": "What is my next order?",
-    "provider": {
-      "type": "openai-compatible",
-      "baseUrl": "http://127.0.0.1:1234/v1",
-      "apiKey": "",
-      "model": "local-model"
-    },
-    "settings": { "temperature": 0.9, "top_p": 0.9, "max_tokens": 512 }
-  }' | jq
+  -d '{"message":"What is my next order?","settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
+```
+
+With explicit `provider` in body (overrides env):
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"}}' | jq
 ```
 
 Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
@@ -570,7 +609,7 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 ### POST `/api/headless/chats/:chatId/generate`
 
-Persistent generation: optionally save a user message, call an OpenAI-compatible provider, **save the assistant reply** to the JSONL chat, and return the updated chat. Same provider model as [generate-dry-run](#post-apiheadlesschatschatidgenerate-dry-run) (OpenRouter, LM Studio, other `/v1` endpoints).
+Persistent generation: optionally save a user message, call an OpenAI-compatible provider, **save the assistant reply** to the JSONL chat, and return the updated chat. Same provider model as [generate-dry-run](#post-apiheadlesschatschatidgenerate-dry-run) (OpenRouter, LM Studio, other `/v1` endpoints). `provider` may be omitted when [env defaults](#default-provider-env-config) are set.
 
 **Body**
 
@@ -679,22 +718,13 @@ Omit `message` from the body to generate from existing history only. If `message
 
 **500** — save or other failure: `{ "ok": false, "error": "Generation failed" }`
 
-**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
+**curl** (with CSRF disabled and env defaults configured):
 
 ```bash
 CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "message": "What is my next order?",
-    "provider": {
-      "type": "openai-compatible",
-      "baseUrl": "http://127.0.0.1:1234/v1",
-      "apiKey": "",
-      "model": "local-model"
-    },
-    "settings": { "temperature": 0.9, "top_p": 0.9, "max_tokens": 512 }
-  }' | jq
+  -d '{"message":"What is my next order?","settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
 ```
 
 Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
@@ -737,15 +767,15 @@ curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/debug-promp
   -H 'Content-Type: application/json' \
   -d '{"message":"Yes, I can follow orders."}' | jq
 
-# Dry-run generation (LM Studio / OpenRouter / any OpenAI-compatible /v1)
+# Dry-run generation (requires HEADLESS_PROVIDER_* env or provider in body)
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
   -H 'Content-Type: application/json' \
-  -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"},"settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
+  -d '{"message":"What is my next order?","settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
 
-# Persistent generation (saves user + assistant messages)
+# Persistent generation (env defaults or provider in body)
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate" \
   -H 'Content-Type: application/json' \
-  -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"},"settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
+  -d '{"message":"What is my next order?","settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
 ```
 
 With CSRF enabled, obtain a token from the browser session:
@@ -819,5 +849,6 @@ cd tests && npm run test:unit -- headless-ids.test.js
 6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
 7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
 8. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
-9. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with LM Studio or OpenRouter `baseUrl`.
+9. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with env defaults (no `provider` in body) and with explicit `body.provider` override.
 10. `POST /api/headless/chats/:chatId/generate` saves assistant reply; reload chat in UI; user line persists if provider fails after user append.
+11. Generation responses never include `apiKey` in the `provider` object.

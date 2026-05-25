@@ -21,7 +21,8 @@
 
 ### Provider / generation (later)
 
-- Support saved provider profiles
+- [x] Env-based default provider (`HEADLESS_PROVIDER_*`) for local development
+- Support saved provider profiles (still TODO)
 - Reuse existing SillyTavern API connection settings where safe (without exposing keys in responses)
 - Add OpenRouter-specific optional headers later if needed
 - Add LM Studio local testing notes to HEADLESS.md as needed
@@ -37,9 +38,10 @@
   - macros
   - token budgeting/middle-out
 
-## Headless provider config (later)
+## Headless provider config
 
-- Later support saved provider profiles / reuse SillyTavern configured API connections without exposing keys.
+- Implemented: `HEADLESS_PROVIDER_*` env vars for `generate` / `generate-dry-run` when `body.provider` is omitted.
+- Later: saved provider profiles / reuse SillyTavern configured API connections without exposing keys.
 
 ## Known limitations
 
