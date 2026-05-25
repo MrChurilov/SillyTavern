@@ -103,7 +103,7 @@ Filesystem paths are never returned in API responses.
 
 Read-only check of [default provider env config](#default-provider-env-config). Does **not** call the LLM or provider network APIs. Does **not** expose `HEADLESS_PROVIDER_API_KEY` (only `hasApiKey`).
 
-**Response** `200` — configured
+**Response** `200` - configured
 
 ```json
 {
@@ -118,7 +118,7 @@ Read-only check of [default provider env config](#default-provider-env-config). 
 }
 ```
 
-**Response** `200` — not configured
+**Response** `200` - not configured
 
 ```json
 {
@@ -209,7 +209,7 @@ Return one normalized character by PNG filename (`characterId`). URL-encode the 
 }
 ```
 
-**400** (invalid id — not a `.png` filename, path traversal, or slashes):
+**400** (invalid id - not a `.png` filename, path traversal, or slashes):
 
 ```json
 {
@@ -264,9 +264,9 @@ List existing JSONL chats for a character. **Read-only.** Chat folder is `{handl
 }
 ```
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
-**400** — invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
+**400** - invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
 
 **curl**
 
@@ -326,9 +326,9 @@ The server:
 }
 ```
 
-**400** — invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
+**400** - invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
 **curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
 
@@ -370,11 +370,11 @@ Load one JSONL chat by external `chatId` from `GET /characters/:characterId/chat
 
 Line 0 of the JSONL file is `metadata`; following lines are messages. Malformed message lines are skipped. Each message includes `raw` for swipes/extra fields in later phases.
 
-**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+**400** - invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
-**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+**404** - chat file missing: `{ "ok": false, "error": "Chat not found" }`
 
 **curl**
 
@@ -426,15 +426,15 @@ User `name` on the message line: chat header `user_name` when set and not `unuse
 
 `chat` is the full normalized chat after append (same shape as `GET /chats/:chatId`).
 
-**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+**400** - invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
 
-**400** — missing/empty `message`: `{ "ok": false, "error": "Message is required" }`
+**400** - missing/empty `message`: `{ "ok": false, "error": "Message is required" }`
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
-**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+**404** - chat file missing: `{ "ok": false, "error": "Chat not found" }`
 
-**500** — save failure: `{ "ok": false, "error": "Failed to append message" }`
+**500** - save failure: `{ "ok": false, "error": "Failed to append message" }`
 
 **curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
 
@@ -505,13 +505,13 @@ If `message` is a non-empty string, it is appended as the latest user turn in th
 }
 ```
 
-**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+**400** - invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
-**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+**404** - chat file missing: `{ "ok": false, "error": "Chat not found" }`
 
-**500** — build failure: `{ "ok": false, "error": "Failed to build prompt" }`
+**500** - build failure: `{ "ok": false, "error": "Failed to build prompt" }`
 
 **curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
 
@@ -570,12 +570,12 @@ Provider config may be sent per request or supplied via [default provider env co
 }
 ```
 
-- `provider` — optional when env defaults are configured; otherwise required.
+- `provider` - optional when env defaults are configured; otherwise required.
 - `provider.type` must be `"openai-compatible"`.
-- `provider.baseUrl` — API root including `/v1` if required (trailing slash trimmed). Request URL: `{baseUrl}/chat/completions`.
-- `provider.model` — model id for the provider.
-- `provider.apiKey` — optional for local servers; sent as `Authorization: Bearer` only when non-empty.
-- `message` — optional unsaved latest user turn (same as debug-prompt).
+- `provider.baseUrl` - API root including `/v1` if required (trailing slash trimmed). Request URL: `{baseUrl}/chat/completions`.
+- `provider.model` - model id for the provider.
+- `provider.apiKey` - optional for local servers; sent as `Authorization: Bearer` only when non-empty.
+- `message` - optional unsaved latest user turn (same as debug-prompt).
 - `settings.stream` is ignored; always `false` in this phase.
 
 Defaults when settings are omitted: `temperature` 0.9, `top_p` 0.9, `max_tokens` 512.
@@ -618,17 +618,17 @@ Defaults when settings are omitted: `temperature` 0.9, `top_p` 0.9, `max_tokens`
 }
 ```
 
-**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+**400** - invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
 
-**400** — invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
+**400** - invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
 
-**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+**404** - character PNG missing: `{ "ok": false, "error": "Character not found" }`
 
-**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+**404** - chat file missing: `{ "ok": false, "error": "Chat not found" }`
 
-**502** — provider HTTP/parse failure: `{ "ok": false, "error": "LLM provider request failed" }`
+**502** - provider HTTP/parse failure: `{ "ok": false, "error": "LLM provider request failed" }`
 
-**500** — other failure: `{ "ok": false, "error": "Generation failed" }`
+**500** - other failure: `{ "ok": false, "error": "Generation failed" }`
 
 **curl** (with CSRF disabled and env defaults configured; LM Studio on port 1234):
 
@@ -750,17 +750,17 @@ Omit `message` from the body to generate from existing history only. If `message
 
 `userMessage` is `null` when no `message` was sent in the request.
 
-**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+**400** - invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
 
-**400** — invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
+**400** - invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
 
-**400** — `message` key present but empty/whitespace: `{ "ok": false, "error": "Message is required" }`
+**400** - `message` key present but empty/whitespace: `{ "ok": false, "error": "Message is required" }`
 
-**404** — character or chat missing: `{ "ok": false, "error": "Character not found" }` / `{ "ok": false, "error": "Chat not found" }`
+**404** - character or chat missing: `{ "ok": false, "error": "Character not found" }` / `{ "ok": false, "error": "Chat not found" }`
 
-**502** — provider failure: `{ "ok": false, "error": "LLM provider request failed" }`
+**502** - provider failure: `{ "ok": false, "error": "LLM provider request failed" }`
 
-**500** — save or other failure: `{ "ok": false, "error": "Generation failed" }`
+**500** - save or other failure: `{ "ok": false, "error": "Generation failed" }`
 
 **curl** (with CSRF disabled and env defaults configured):
 
@@ -894,7 +894,7 @@ cd tests && npm run test:unit -- headless-ids.test.js
 3. `GET /api/headless/characters` lists PNG characters under your data directory.
 4. `GET /api/headless/characters/:id` returns 404 for unknown PNGs.
 5. `POST .../chats` creates a `.jsonl` file under `data/default-user/chats/{basename}/`.
-6. Open SillyTavern UI — the new chat appears in the character's chat list.
+6. Open SillyTavern UI - the new chat appears in the character's chat list.
 7. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
 8. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
 9. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.

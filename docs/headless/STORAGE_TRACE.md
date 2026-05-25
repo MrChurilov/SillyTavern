@@ -23,7 +23,7 @@ This document describes how SillyTavern **stores, loads, creates, updates, and s
 {DATA_ROOT}/
   _storage/          # node-persist (user accounts, session-related keys)
   _cache/            # optional character PNG metadata disk cache
-  _backups/          # (per-user backups live under user dir — see below)
+  _backups/          # (per-user backups live under user dir - see below)
   default-user/      # default handle when accounts disabled
     settings.json
     characters/
@@ -37,10 +37,10 @@ This document describes how SillyTavern **stores, loads, creates, updates, and s
 
 | Mode | Config | `request.user` |
 |------|--------|----------------|
-| Single-user (default) | `enableUserAccounts: false` | `setUserDataMiddleware` always uses `DEFAULT_USER` (`handle: 'default-user'`) — `src/users.js` ~955–964. |
+| Single-user (default) | `enableUserAccounts: false` | `setUserDataMiddleware` always uses `DEFAULT_USER` (`handle: 'default-user'`) - `src/users.js` ~955-964. |
 | Multi-user | `enableUserAccounts: true` | Handle from `request.session.handle`; user record from `node-persist` key `user:{handle}`. |
 
-**Middleware chain:** `setUserDataMiddleware` → `requireLoginMiddleware` (must have `request.user`) — `src/server-main.js`.
+**Middleware chain:** `setUserDataMiddleware` -> `requireLoginMiddleware` (must have `request.user`) - `src/server-main.js`.
 
 ### Path helpers
 
@@ -48,7 +48,7 @@ This document describes how SillyTavern **stores, loads, creates, updates, and s
 |----------|------|---------|
 | **`getUserDirectories(handle)`** | `src/users.js` ~683 | Returns `UserDirectoryList`: absolute paths `{dataRoot}/{handle}/{subdir}` for each key in `USER_DIRECTORY_TEMPLATE`. Cached per handle. |
 | **`USER_DIRECTORY_TEMPLATE`** | `src/constants.js` ~16 | Relative subdir names: `characters`, `chats`, `worlds`, `backups`, preset folders, etc. |
-| **`getUserDirectoriesList()`** | `src/users.js` | All handles → all directory lists (migrations, plugins). |
+| **`getUserDirectoriesList()`** | `src/users.js` | All handles -> all directory lists (migrations, plugins). |
 | **`initUserStorage(dataRoot)`** | `src/users.js` ~556 | Sets persist dir; creates default user if no users exist. |
 
 **Example paths** (`handle = default-user`):
@@ -66,7 +66,7 @@ This document describes how SillyTavern **stores, loads, creates, updates, and s
 | **`validateAvatarUrlMiddleware`** | `src/middleware/validateFileName.js` | Rejects `avatar_url` (and similar fields) containing `/`, `\`, `\0`. |
 | **`getFileNameValidationFunction(field)`** | same | Same check for arbitrary body fields (e.g. `file_name` on create). |
 | **Character delete** | `characters.js` ~1419 | `avatar_url` must equal `sanitize(avatar_url)` or 403. |
-| **Atomic write** | `tryWriteFileSync` | `write-file-atomic` — creates parent dirs, writes whole file atomically. |
+| **Atomic write** | `tryWriteFileSync` | `write-file-atomic` - creates parent dirs, writes whole file atomically. |
 
 **Headless rule:** Always resolve paths as  
 `path.join(request.user.directories.chats, characterDir, sanitize(fileName + '.jsonl'))`  
@@ -87,7 +87,7 @@ and validate with `isPathUnderParent`.
 | Layer | Format |
 |-------|--------|
 | Image | PNG (resized on write via Jimp; default avatar fallback). |
-| Metadata | tEXt chunks: **`ccv3`** (preferred) or **`chara`** — base64-encoded UTF-8 JSON (`src/character-card-parser.js` `read` / `write`). |
+| Metadata | tEXt chunks: **`ccv3`** (preferred) or **`chara`** - base64-encoded UTF-8 JSON (`src/character-card-parser.js` `read` / `write`). |
 | Spec | Tavern Card V2 (`spec: chara_card_v2`, `spec_version: 2.0`) with `data.*` fields; V1 fields mirrored on root object via `readFromV2()`. |
 
 **Extract / embed:**
@@ -97,24 +97,24 @@ and validate with `isPathUnderParent`.
 | `read(buffer)` | `character-card-parser.js` |
 | `write(image, data)` | `character-card-parser.js` |
 | `readCharacterData(path)` | `characters.js` (cached) |
-| `writeCharacterData(input, jsonString, outputBaseName, request)` | `characters.js` → `{outputBaseName}.png` |
+| `writeCharacterData(input, jsonString, outputBaseName, request)` | `characters.js` -> `{outputBaseName}.png` |
 
 ### Character identity: names vs filenames
 
 | Concept | Field / rule |
 |---------|----------------|
-| **Avatar filename (server ID)** | `avatar` / `avatar_url` — e.g. `MyChar.png`. This is the stable **storage key**. |
-| **Internal directory name** | `path.parse(avatar).name` — used for **`chats/{internalName}/`** (no `.png`). |
-| **Display name** | `name` / `data.name` — can differ from filename. |
-| **Active chat basename** | `character.chat` — string **without** `.jsonl`, e.g. `Seraphina - 2024-5-24@12h30m00s000ms`. |
+| **Avatar filename (server ID)** | `avatar` / `avatar_url` - e.g. `MyChar.png`. This is the stable **storage key**. |
+| **Internal directory name** | `path.parse(avatar).name` - used for **`chats/{internalName}/`** (no `.png`). |
+| **Display name** | `name` / `data.name` - can differ from filename. |
+| **Active chat basename** | `character.chat` - string **without** `.jsonl`, e.g. `Seraphina - 2024-5-24@12h30m00s000ms`. |
 
 **Can they differ?**
 
 - **Yes.** On create, `internalName = file_name || getPngName(ch_name, directories)` (`/api/characters/create`). `getPngName` sanitizes and deduplicates the PNG basename.
-- **Rename character** (`/api/characters/rename`): updates `data.name`, writes new PNG, **copies chat folder** from `oldInternalName` → `newInternalName`, deletes old PNG.
-- **UI character index** `this_chid` is an **array index** in the browser only — not persisted on the server.
+- **Rename character** (`/api/characters/rename`): updates `data.name`, writes new PNG, **copies chat folder** from `oldInternalName` -> `newInternalName`, deletes old PNG.
+- **UI character index** `this_chid` is an **array index** in the browser only - not persisted on the server.
 
-**Server “character ID” for headless:** Use **`avatar_url`** (with `.png`) or a normalized **`characterId` = basename without extension** — must match chat subdirectory name.
+**Server "character ID" for headless:** Use **`avatar_url`** (with `.png`) or a normalized **`characterId` = basename without extension** - must match chat subdirectory name.
 
 ### Normalized fields (after `processCharacter` / `getCharaCardV2`)
 
@@ -137,22 +137,22 @@ and validate with `isPathUnderParent`.
 | `json_data` | full card JSON string | Raw embedded JSON (full GET) |
 | `create_date`, `date_added`, `date_last_chat`, `chat_size` | server-computed | |
 
-Shallow list (`POST /api/characters/all` with `performance.lazyLoadCharacters`): `toShallow()` — subset via `src/endpoints/characters.js` ~370.
+Shallow list (`POST /api/characters/all` with `performance.lazyLoadCharacters`): `toShallow()` - subset via `src/endpoints/characters.js` ~370.
 
 ### HTTP routes (`src/endpoints/characters.js`)
 
 | Method | Path | Handler summary |
 |--------|------|-----------------|
-| POST | `/api/characters/all` | List: readdir `*.png` → `processCharacter(..., { shallow })`. |
-| POST | `/api/characters/get` | Body: `avatar_url` → full `processCharacter(..., { shallow: false })`. |
+| POST | `/api/characters/all` | List: readdir `*.png` -> `processCharacter(..., { shallow })`. |
+| POST | `/api/characters/get` | Body: `avatar_url` -> full `processCharacter(..., { shallow: false })`. |
 | POST | `/api/characters/chats` | List chat files for character; optional `simple`, `metadata`. |
-| POST | `/api/characters/create` | `charaFormatData` → write PNG; mkdir `chats/{internalName}`. |
+| POST | `/api/characters/create` | `charaFormatData` -> write PNG; mkdir `chats/{internalName}`. |
 | POST | `/api/characters/edit` | Full card rewrite; optional new image upload. Sets `chat`, `create_date`. |
 | POST | `/api/characters/edit-attribute` | Patch single field on card JSON. |
 | POST | `/api/characters/edit-avatar` | Replace image only. |
 | POST | `/api/characters/merge-attributes` | Bulk merge with `__@@UNSET@@__` sentinel. |
 | POST | `/api/characters/rename` | New PNG + move chats folder. |
-| POST | `/api/characters/delete` | Unlink PNG; optional `delete_chats` → rm chat dir. |
+| POST | `/api/characters/delete` | Unlink PNG; optional `delete_chats` -> rm chat dir. |
 | POST | `/api/characters/import` | yaml/json/png/charx/byaf. |
 | POST | `/api/characters/duplicate` | Copy PNG + chats. |
 | POST | `/api/characters/export` | Download card. |
@@ -163,10 +163,10 @@ Shallow list (`POST /api/characters/all` with `performance.lazyLoadCharacters`):
 
 | Function | Exported? | Role |
 |----------|-----------|------|
-| `processCharacter` | No | Load PNG → parsed character object |
-| `readCharacterData` | No | PNG → JSON string |
-| `writeCharacterData` | No | JSON → PNG |
-| `charaFormatData` | No | Form/API body → card object |
+| `processCharacter` | No | Load PNG -> parsed character object |
+| `readCharacterData` | No | PNG -> JSON string |
+| `writeCharacterData` | No | JSON -> PNG |
+| `charaFormatData` | No | Form/API body -> card object |
 | `getCharaCardV2` / `readFromV2` | No | V2 normalization |
 
 **Headless:** Export `processCharacter` or add thin wrapper in `src/endpoints/headless/`.
@@ -193,12 +193,12 @@ Shallow list (`POST /api/characters/all` with `performance.lazyLoadCharacters`):
 | `POST /api/chats/save` | `tryWriteFileSync` creates parent dirs |
 | UI `doNewChat()` | Sets `characters[].chat` to new name; first `saveChat` creates file |
 
-**There is no dedicated “create chat” API.** New chat = new filename + save array + update `character.chat` via `/api/characters/edit` (UI uses `saveCharacterDebounced`).
+**There is no dedicated "create chat" API.** New chat = new filename + save array + update `character.chat` via `/api/characters/edit` (UI uses `saveCharacterDebounced`).
 
 ### Chat filename creation (UI convention)
 
-- Pattern: `` `${name2} - ${humanizedDateTime()}` `` — `public/script.js` `doNewChat()` (~10581).
-- `humanizedDateTime()` — `src/util.js` ~539 → `YYYY-M-D@HhMmSsSsssms`.
+- Pattern: `` `${name2} - ${humanizedDateTime()}` `` - `public/script.js` `doNewChat()` (~10581).
+- `humanizedDateTime()` - `src/util.js` ~539 -> `YYYY-M-D@HhMmSsSsssms`.
 - Stored in **`characters[this_chid].chat`** (no extension).
 
 ### File format: JSONL
@@ -218,15 +218,15 @@ tryWriteFileSync(filePath, jsonlData);  // write-file-atomic
 **Read implementation:**
 
 ```javascript
-// getChatData — split by \n, tryParse each line
+// getChatData - split by \n, tryParse each line
 ```
 
 ### HTTP routes (`src/endpoints/chats.js`)
 
 | Method | Path | Role |
 |--------|------|------|
-| POST | `/api/chats/save` | **Full overwrite** of chat file (see §6). |
-| POST | `/api/chats/get` | Load all lines → array (empty `{}` if no file). |
+| POST | `/api/chats/save` | **Full overwrite** of chat file (see section 6). |
+| POST | `/api/chats/get` | Load all lines -> array (empty `{}` if no file). |
 | POST | `/api/chats/rename` | Copy + unlink `.jsonl` in character or group folder. |
 | POST | `/api/chats/delete` | Delete one `.jsonl`. |
 | POST | `/api/chats/export` | jsonl or text export. |
@@ -235,11 +235,11 @@ tryWriteFileSync(filePath, jsonlData);  // write-file-atomic
 | POST | `/api/chats/recent` | Cross-character recent chats. |
 | POST | `/api/chats/group/*` | Group chat JSONL under `group chats/`. |
 
-**List chats for character:** `POST /api/characters/chats` with `{ avatar_url }` — uses `getChatInfo()` per file.
+**List chats for character:** `POST /api/characters/chats` with `{ avatar_url }` - uses `getChatInfo()` per file.
 
 ### UI save contract (`/api/chats/save`)
 
-**Client:** `saveChat()` — `public/script.js` ~7336
+**Client:** `saveChat()` - `public/script.js` ~7336
 
 ```json
 {
@@ -262,8 +262,8 @@ tryWriteFileSync(filePath, jsonlData);  // write-file-atomic
 
 | Function | Export | Role |
 |----------|--------|------|
-| **`trySaveChat`** | Yes | Serialize array → JSONL, integrity check, atomic write, throttled backup |
-| **`getChatData`** | Yes | Read file → parsed array (or `[]`) |
+| **`trySaveChat`** | Yes | Serialize array -> JSONL, integrity check, atomic write, throttled backup |
+| **`getChatData`** | Yes | Read file -> parsed array (or `[]`) |
 | **`getChatInfo`** | Yes | Metadata for chat list (last message, size, optional search) |
 | `checkChatIntegrity` | No | Compare header `chat_metadata.integrity` with on-disk first line |
 | `backupChat` | No | Throttled copy to `directories.backups` |
@@ -272,13 +272,13 @@ tryWriteFileSync(filePath, jsonlData);  // write-file-atomic
 
 ## 4. Message object structure
 
-Types: `public/global.d.ts` — `ChatMessage`, `ChatHeader`, `ChatMetadata`, `ChatMessageExtra`.
+Types: `public/global.d.ts` - `ChatMessage`, `ChatHeader`, `ChatMetadata`, `ChatMessageExtra`.
 
 ### Header (line 0)
 
 | Field | Type | Required | Set by | Headless |
 |-------|------|----------|--------|----------|
-| `chat_metadata` | object | Yes (recommended) | Frontend | Yes — include on every save |
+| `chat_metadata` | object | Yes (recommended) | Frontend | Yes - include on every save |
 | `user_name` | `'unused'` | Legacy | Frontend | Use `'unused'` |
 | `character_name` | `'unused'` | Legacy | Frontend | Use `'unused'` |
 
@@ -335,12 +335,12 @@ Types: `public/global.d.ts` — `ChatMessage`, `ChatHeader`, `ChatMetadata`, `Ch
 
 ### UI flow (no server helper)
 
-1. **`doNewChat()`** — `script.js` ~10558: clear chat, set `characters[this_chid].chat = \`${name2} - ${humanizedDateTime()}\``.
-2. **`getChat()`** — `POST /api/chats/get` → empty → `chat = []`.
-3. **`getChatResult()`** — if `chat.length === 0`, **`getFirstMessage()`** (~7651):
+1. **`doNewChat()`** - `script.js` ~10558: clear chat, set `characters[this_chid].chat = \`${name2} - ${humanizedDateTime()}\``.
+2. **`getChat()`** - `POST /api/chats/get` -> empty -> `chat = []`.
+3. **`getChatResult()`** - if `chat.length === 0`, **`getFirstMessage()`** (~7651):
    - Builds **assistant** message from `characters[this_chid].first_mes` (regex-processed).
-   - Optional **`data.alternate_greetings`** → `swipes[]` / `swipe_id: 0`.
-4. **`saveChatConditional()`** — persists header + first message.
+   - Optional **`data.alternate_greetings`** -> `swipes[]` / `swipe_id: 0`.
+4. **`saveChatConditional()`** - persists header + first message.
 
 **Server:** Does not insert `first_mes`. Empty get returns `{}`; first save creates the file.
 
@@ -353,7 +353,7 @@ Types: `public/global.d.ts` — `ChatMessage`, `ChatHeader`, `ChatMetadata`, `Ch
 3. `trySaveChat(messages, path, ...)`.
 4. `POST /api/characters/edit-attribute` or edit with `{ field: 'chat', value: file_name }` (and ensure `ch_name` valid).
 
-Read `first_mes` from `processCharacter` → `first_mes` or `data.first_mes`.
+Read `first_mes` from `processCharacter` -> `first_mes` or `data.first_mes`.
 
 ---
 
@@ -365,14 +365,14 @@ Read `first_mes` from `processCharacter` → `first_mes` or `data.first_mes`.
 
 ### Atomic write
 
-- `tryWriteFileSync` → **`write-file-atomic`** (`sync`).
+- `tryWriteFileSync` -> **`write-file-atomic`** (`sync`).
 - Creates parent directory if missing.
 
 ### Integrity check
 
 - Config: `backups.chat.checkIntegrity` (default true).
 - On save, if `chatData[0].chat_metadata.integrity` is set and file exists, **`checkChatIntegrity`** reads first line of existing file and compares UUID.
-- Mismatch → `IntegrityMismatchError` → HTTP **400** `{ error: 'integrity' }`.
+- Mismatch -> `IntegrityMismatchError` -> HTTP **400** `{ error: 'integrity' }`.
 - Client may retry with `force: true` (UI prompts for `OVERWRITE`).
 
 ### Backups
@@ -396,7 +396,7 @@ Success: `{ ok: true }`.
 ### Concurrent saves
 
 - **Server:** No file locking. Last `trySaveChat` wins.
-- **Browser:** `isChatSaving` mutex + `waitUntilCondition` in `saveChatConditional()` (~9352) — **frontend only**.
+- **Browser:** `isChatSaving` mutex + `waitUntilCondition` in `saveChatConditional()` (~9352) - **frontend only**.
 - Headless should implement its own per-chat lock or serialize writes per `chatId`.
 
 ### Chat metadata updates
@@ -426,7 +426,7 @@ Success: `{ ok: true }`.
 2. Pop or mark last assistant message (same as UI policy).
 3. After generation, either:
    - **New message** (`type: normal`), or
-   - **Swipe** — increment `swipes`, set `swipe_id`, update `mes` and `swipe_info`.
+   - **Swipe** - increment `swipes`, set `swipe_id`, update `mes` and `swipe_info`.
 4. `trySaveChat` full array.
 
 Fields to set on new swipe: `mes`, `swipes`, `swipe_id`, `swipe_info`, `gen_*`, `extra.api` / `extra.model`.
@@ -459,11 +459,11 @@ Fields to set on new swipe: `mes`, `swipes`, `swipe_id`, `swipe_info`, `gen_*`, 
 | Load character | `POST /api/characters/get` | Partial | Yes | | Via `readCharacterData` + parse |
 | List chats | `POST /api/characters/chats` | Yes | Optional | | `getChatInfo` |
 | Load chat | `getChatData`, `POST /api/chats/get` | Yes | Optional | | |
-| Create chat | — | No | Yes | Yes (orchestration) | mkdir + save + edit `chat` field |
+| Create chat | - | No | Yes | Yes (orchestration) | mkdir + save + edit `chat` field |
 | Save user message | `trySaveChat` | Yes | Yes | FE builds array | Append in headless service |
 | Save assistant message | `trySaveChat` | Yes | Yes | FE builds array | Same |
 | Save swipes | `trySaveChat` | Yes | Yes | FE logic | Include swipe fields |
-| Normalize chat ID | — | No | Yes | | Map `characterId` + `file_name` |
+| Normalize chat ID | - | No | Yes | | Map `characterId` + `file_name` |
 | Path safety | `isPathUnderParent`, `sanitize` | Yes | No | | Always validate |
 | Import character | `POST /api/characters/import` | Yes | Optional | | |
 | Delete chat | `POST /api/chats/delete` | Yes | Optional | | |
@@ -489,26 +489,26 @@ Fields to set on new swipe: `mes`, `swipes`, `swipe_id`, `swipe_info`, `gen_*`, 
 - `characterId` = PNG basename without `.png` (must match `chats/` subfolder).
 - `fileBasename` = chat filename without `.jsonl`, URL-encoded if needed.
 
-**Option B (opaque):** UUID mapped in a small headless index file — more work; only needed if hiding filenames matters.
+**Option B (opaque):** UUID mapped in a small headless index file - more work; only needed if hiding filenames matters.
 
 **Expose filenames?**
 
-- **Yes, internally** — they are the real keys SillyTavern uses (`character.chat`, `save` body `file_name`).
+- **Yes, internally** - they are the real keys SillyTavern uses (`character.chat`, `save` body `file_name`).
 - **API shape:** Return `id`, `fileName`, and `characterId` in list responses so clients can round-trip; document that `fileName` must not contain path separators (enforced by sanitize).
 
 ### Mapping
 
 ```
-characterId  →  directories.characters/{characterId}.png
-            →  directories.chats/{characterId}/
-chatId       →  join(chats/{characterId}, sanitize(basename) + '.jsonl')
+characterId  ->  directories.characters/{characterId}.png
+            ->  directories.chats/{characterId}/
+chatId       ->  join(chats/{characterId}, sanitize(basename) + '.jsonl')
 ```
 
 Validate: character PNG exists; `isPathUnderParent` on every chat path.
 
 ### `POST /api/headless/characters/:characterId/chats`
 
-1. Resolve `characterId` → `avatar_url = characterId + '.png'`.
+1. Resolve `characterId` -> `avatar_url = characterId + '.png'`.
 2. Verify PNG exists (`processCharacter` or `fs.existsSync`).
 3. Choose `file_name`: body `title` or `` `${character.name} - ${humanizedDateTime()}` ``.
 4. Build initial array: header + optional `first_mes` assistant message (from card).
@@ -521,7 +521,7 @@ Validate: character PNG exists; `isPathUnderParent` on every chat path.
 **Prefer single orchestration endpoint** over separate user/assistant routes for MVP:
 
 - `POST .../messages` with `{ role: 'user'|'assistant', content, ... }`:
-  1. Parse `chatId` → characterId + fileBasename.
+  1. Parse `chatId` -> characterId + fileBasename.
   2. `getChatData(path)`.
   3. Push message object (user or assistant shape).
   4. `trySaveChat` full array.
@@ -529,8 +529,8 @@ Validate: character PNG exists; `isPathUnderParent` on every chat path.
 
 **Or** split:
 
-- `POST .../user-message` — append user, save (mirrors `sendMessageAsUser`).
-- `POST .../assistant-message` — append assistant after generate (mirrors `saveReply` normal).
+- `POST .../user-message` - append user, save (mirrors `sendMessageAsUser`).
+- `POST .../assistant-message` - append assistant after generate (mirrors `saveReply` normal).
 
 ### Reuse existing functions
 
@@ -569,7 +569,7 @@ Checklist before coding headless storage + mount:
 - [ ] **Resolve user:** Rely on `request.user` from `setUserDataMiddleware` + `requireLoginMiddleware`; optional API-key middleware for automation (document session cookie vs key).
 - [ ] **Normalize character IDs:** Document rule: basename of PNG, no `.png`, no `/` or `\`; reject if `sanitize(characterId) !== characterId` or use `getPngName` rules.
 - [ ] **Safely load character:** `path.join(directories.characters, characterId + '.png')`; `processCharacter` or `readCharacterData`; 404 if missing.
-- [ ] **Safely load chat:** `resolveChatPath` + `getChatData`; distinguish empty file vs missing (get returns `[]` vs `{}` — align headless on `[]` with header-only).
+- [ ] **Safely load chat:** `resolveChatPath` + `getChatData`; distinguish empty file vs missing (get returns `[]` vs `{}` - align headless on `[]` with header-only).
 - [ ] **Safely save chat:** Always `trySaveChat` with full array; `isPathUnderParent`; handle `integrity` / `force` policy for headless (document: headless may set `force: true` or generate integrity UUID on create).
 - [ ] **Create first message:** Implement `buildFirstMessageFromCard` from `first_mes` / `alternate_greetings` (port logic from `getFirstMessage()`).
 - [ ] **Create chat workflow:** mkdir if needed, save JSONL, update character `chat` on PNG.
@@ -580,5 +580,5 @@ Checklist before coding headless storage + mount:
 
 ## Related documents
 
-- [HEADLESS_PLAN.md](../../HEADLESS_PLAN.md) — architecture and phased rollout
-- [FLOW_TRACE.md](./FLOW_TRACE.md) — UI send → generate → save message flow
+- [HEADLESS_PLAN.md](../../HEADLESS_PLAN.md) - architecture and phased rollout
+- [FLOW_TRACE.md](./FLOW_TRACE.md) - UI send -> generate -> save message flow
