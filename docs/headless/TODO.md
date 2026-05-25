@@ -11,12 +11,21 @@
 
 ## Phase 2 generation pipeline
 
-- append user message
-- debug prompt
+- [x] append user message
+- [x] debug prompt
 - dry-run generation
 - persistent assistant reply
 - streaming
-- prompt parity with UI later
+
+### PromptManager parity (later)
+
+- Port or reimplement full SillyTavern PromptManager parity:
+  - world info
+  - author note
+  - jailbreak/post-history instructions
+  - examples/depth rules
+  - macros
+  - token budgeting/middle-out
 
 ## Known limitations
 

@@ -366,6 +366,83 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 ---
 
+### POST `/api/headless/chats/:chatId/debug-prompt`
+
+Build a **read-only** simple RP prompt (`simple-headless-v1`) from the saved chat and character card. **Does not** call an LLM, save messages, or match the full SillyTavern UI PromptManager.
+
+**Body** (optional)
+
+```json
+{
+  "message": "Yes, I can follow orders."
+}
+```
+
+If `message` is a non-empty string, it is appended as the latest user turn in the returned prompt only (not written to disk). If omitted, the prompt uses saved chat history only.
+
+**Response** `200`
+
+```json
+{
+  "ok": true,
+  "prompt": {
+    "mode": "simple-headless-v1",
+    "messages": [
+      {
+        "role": "system",
+        "content": "Write Seraphina's next reply in a fictional chat between Seraphina and User."
+      },
+      {
+        "role": "system",
+        "content": "Character: Seraphina\n\nDescription:\n..."
+      },
+      {
+        "role": "assistant",
+        "content": "first message..."
+      },
+      {
+        "role": "user",
+        "content": "Yes, I can follow orders."
+      }
+    ]
+  },
+  "debug": {
+    "characterId": "Seraphina.png",
+    "chatId": "eyJjaGFyYWN0ZXJJZCI6...",
+    "messageCount": 2,
+    "hasUnsavedLatestMessage": false,
+    "limitations": [
+      "simple server-side prompt builder",
+      "does not match full SillyTavern UI PromptManager yet",
+      "world info not applied",
+      "memory not applied",
+      "regex/macros not applied"
+    ]
+  }
+}
+```
+
+**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+
+**500** — build failure: `{ "ok": false, "error": "Failed to build prompt" }`
+
+**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
+
+```bash
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/debug-prompt" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Yes, I can follow orders."}' | jq
+```
+
+Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
+
+---
+
 ## curl examples
 
 Replace host/port and character names for your install.
@@ -394,6 +471,11 @@ curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
 
 # Append user message (CSRF disabled example)
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/messages" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Yes, I can follow orders."}' | jq
+
+# Debug prompt (optional unsaved latest user message)
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/debug-prompt" \
   -H 'Content-Type: application/json' \
   -d '{"message":"Yes, I can follow orders."}' | jq
 ```
@@ -435,9 +517,10 @@ npm run start:no-csrf
 | Chat load (`GET /chats/:chatId`) | Implemented (read-only) |
 | Chat create (`POST /characters/:id/chats`) | Implemented |
 | Append/save user messages (`POST /chats/:chatId/messages`) | Implemented (user only; no LLM) |
+| Debug prompt (`POST /chats/:chatId/debug-prompt`) | Implemented (`simple-headless-v1`; read-only) |
 | Character card active `chat` field | Not updated on create |
 | LLM generation | Not implemented |
-| Prompt building | Not implemented |
+| Prompt building | Simple headless only; full UI PromptManager parity not implemented |
 | Streaming | Not implemented |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
 | World info / extensions | Not applied |
@@ -466,3 +549,4 @@ cd tests && npm run test:unit -- headless-ids.test.js
 5. Open SillyTavern UI — the new chat appears in the character's chat list.
 6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
 7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
+8. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
