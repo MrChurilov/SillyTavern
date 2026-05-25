@@ -60,22 +60,37 @@ Filesystem paths are never returned in API responses.
 
 ### GET `/api/headless/characters`
 
-List normalized characters for the current user.
+List normalized characters for the current user. **Read-only**; uses the same PNG processing as `POST /api/characters/all`.
 
-**Response** — array of:
+**Phase 1.2:** list only. `GET /api/headless/characters/:characterId` is not implemented yet.
+
+**Response**
 
 ```json
 {
-  "id": "Seraphina.png",
-  "name": "Seraphina",
-  "avatar": "Seraphina.png",
-  "description": "...",
-  "personality": "...",
-  "scenario": "...",
-  "first_mes": "...",
-  "mes_example": "...",
-  "tags": ["tag1"]
+  "ok": true,
+  "characters": [
+    {
+      "id": "Seraphina.png",
+      "name": "Seraphina",
+      "avatar": "Seraphina.png",
+      "description": "...",
+      "personality": "...",
+      "scenario": "...",
+      "first_mes": "...",
+      "mes_example": "...",
+      "tags": ["tag1"]
+    }
+  ]
 }
+```
+
+Missing text fields are `""`. Missing `tags` are `[]`. `id` and `avatar` are the PNG filename (stable SillyTavern avatar id). No filesystem paths or raw card blobs are returned.
+
+**curl**
+
+```bash
+curl -s http://127.0.0.1:8000/api/headless/characters | jq
 ```
 
 ---
@@ -83,6 +98,8 @@ List normalized characters for the current user.
 ### GET `/api/headless/characters/:characterId`
 
 Return one normalized character. **404** if the PNG is missing.
+
+**Not implemented in Phase 1.2** (next phase).
 
 ---
 
@@ -239,6 +256,8 @@ npm run start:no-csrf
 
 | Area | Status |
 |------|--------|
+| Character list (`GET /characters`) | Implemented (read-only) |
+| Single character (`GET /characters/:id`) | Not implemented (next phase) |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |
