@@ -443,6 +443,131 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 ---
 
+### POST `/api/headless/chats/:chatId/generate-dry-run`
+
+Generate one assistant reply via an **OpenAI-compatible** `POST /v1/chat/completions` endpoint. Supports **OpenRouter**, **LM Studio**, and other local or hosted `/v1` servers. **Does not** save user or assistant messages to disk.
+
+Provider config is sent per request (not stored server-side). `apiKey` is never returned in responses.
+
+**Body**
+
+```json
+{
+  "message": "What is my next order?",
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "apiKey": "sk-or-...",
+    "model": "google/gemma-2-27b-it"
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  }
+}
+```
+
+**LM Studio** (local, empty `apiKey` is allowed):
+
+```json
+{
+  "message": "What is my next order?",
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:1234/v1",
+    "apiKey": "",
+    "model": "local-model"
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  }
+}
+```
+
+- `provider.type` must be `"openai-compatible"`.
+- `provider.baseUrl` — API root including `/v1` if required (trailing slash trimmed). Request URL: `{baseUrl}/chat/completions`.
+- `provider.model` — model id for the provider.
+- `provider.apiKey` — optional for local servers; sent as `Authorization: Bearer` only when non-empty.
+- `message` — optional unsaved latest user turn (same as debug-prompt).
+- `settings.stream` is ignored; always `false` in this phase.
+
+Defaults when settings are omitted: `temperature` 0.9, `top_p` 0.9, `max_tokens` 512.
+
+**Response** `200`
+
+```json
+{
+  "ok": true,
+  "reply": {
+    "role": "assistant",
+    "content": "..."
+  },
+  "prompt": {
+    "mode": "simple-headless-v1",
+    "messageCount": 5
+  },
+  "settings": {
+    "temperature": 0.9,
+    "top_p": 0.9,
+    "max_tokens": 512
+  },
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:1234/v1",
+    "model": "local-model"
+  },
+  "debug": {
+    "dryRun": true,
+    "saved": false,
+    "stream": false,
+    "limitations": [
+      "simple server-side prompt builder",
+      "does not match full SillyTavern UI PromptManager yet",
+      "world info not applied",
+      "memory not applied",
+      "regex/macros not applied"
+    ]
+  }
+}
+```
+
+**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+
+**400** — invalid provider: `{ "ok": false, "error": "Invalid provider config" }`
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+
+**502** — provider HTTP/parse failure: `{ "ok": false, "error": "LLM provider request failed" }`
+
+**500** — other failure: `{ "ok": false, "error": "Generation failed" }`
+
+**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`; LM Studio listening on port 1234):
+
+```bash
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "message": "What is my next order?",
+    "provider": {
+      "type": "openai-compatible",
+      "baseUrl": "http://127.0.0.1:1234/v1",
+      "apiKey": "",
+      "model": "local-model"
+    },
+    "settings": { "temperature": 0.9, "top_p": 0.9, "max_tokens": 512 }
+  }' | jq
+```
+
+Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
+
+---
+
 ## curl examples
 
 Replace host/port and character names for your install.
@@ -478,6 +603,11 @@ curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/messages" \
 curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/debug-prompt" \
   -H 'Content-Type: application/json' \
   -d '{"message":"Yes, I can follow orders."}' | jq
+
+# Dry-run generation (LM Studio / OpenRouter / any OpenAI-compatible /v1)
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-dry-run" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"What is my next order?","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"},"settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}' | jq
 ```
 
 With CSRF enabled, obtain a token from the browser session:
@@ -518,8 +648,10 @@ npm run start:no-csrf
 | Chat create (`POST /characters/:id/chats`) | Implemented |
 | Append/save user messages (`POST /chats/:chatId/messages`) | Implemented (user only; no LLM) |
 | Debug prompt (`POST /chats/:chatId/debug-prompt`) | Implemented (`simple-headless-v1`; read-only) |
+| Dry-run generation (`POST /chats/:chatId/generate-dry-run`) | Implemented (OpenAI-compatible; no save) |
+| Persistent assistant reply | Not implemented |
 | Character card active `chat` field | Not updated on create |
-| LLM generation | Not implemented |
+| LLM generation (saved to chat) | Not implemented |
 | Prompt building | Simple headless only; full UI PromptManager parity not implemented |
 | Streaming | Not implemented |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
@@ -550,3 +682,4 @@ cd tests && npm run test:unit -- headless-ids.test.js
 6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
 7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
 8. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
+9. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with LM Studio or OpenRouter `baseUrl`.

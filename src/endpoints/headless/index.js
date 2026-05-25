@@ -3,12 +3,114 @@ import express from 'express';
 import { DEFAULT_USER } from '../../constants.js';
 import { appendHeadlessUserMessage, createHeadlessCharacterChat, listHeadlessCharacterChats, loadHeadlessChat } from './chats.js';
 import { assertSafeCharacterId, getHeadlessCharacter, listHeadlessCharacters } from './characters.js';
+import {
+    generateOpenAICompatibleChatCompletion,
+    HeadlessProviderRequestError,
+    normalizeGenerationSettings,
+    normalizeOpenAICompatibleProvider,
+    sanitizeProviderForResponse,
+    sanitizeSettingsForResponse,
+} from './generation.js';
 import { buildSimpleHeadlessPrompt } from './prompt.js';
 
 export const router = express.Router();
 
 router.get('/health', (req, res) => {
     res.json({ ok: true, mode: 'headless' });
+});
+
+router.post('/chats/:chatId/generate-dry-run', async (req, res) => {
+    try {
+        const provider = normalizeOpenAICompatibleProvider(req.body?.provider);
+        if (!provider) {
+            return res.status(400).json({
+                ok: false,
+                error: 'Invalid provider config',
+            });
+        }
+
+        const settings = normalizeGenerationSettings(req.body?.settings);
+
+        const chatResult = await loadHeadlessChat(req.user.directories, req.params.chatId);
+        if (chatResult === 'invalid_chat_id') {
+            return res.status(400).json({
+                ok: false,
+                error: 'Invalid chat id',
+            });
+        }
+        if (chatResult === 'character_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Character not found',
+            });
+        }
+        if (chatResult === 'chat_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Chat not found',
+            });
+        }
+
+        const character = await getHeadlessCharacter(req.user.directories, chatResult.chat.characterId);
+        if (!character) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Character not found',
+            });
+        }
+
+        let latestUserMessage;
+        const bodyMessage = req.body?.message;
+        if (typeof bodyMessage === 'string' && bodyMessage.trim().length > 0) {
+            latestUserMessage = bodyMessage;
+        }
+
+        const built = buildSimpleHeadlessPrompt({
+            character,
+            chat: chatResult.chat,
+            latestUserMessage,
+        });
+
+        let reply;
+        try {
+            reply = await generateOpenAICompatibleChatCompletion({
+                provider,
+                settings,
+                messages: built.prompt.messages,
+            });
+        } catch (err) {
+            if (err instanceof HeadlessProviderRequestError) {
+                return res.status(502).json({
+                    ok: false,
+                    error: 'LLM provider request failed',
+                });
+            }
+            throw err;
+        }
+
+        res.json({
+            ok: true,
+            reply,
+            prompt: {
+                mode: built.prompt.mode,
+                messageCount: built.debug.messageCount,
+            },
+            settings: sanitizeSettingsForResponse(settings),
+            provider: sanitizeProviderForResponse(provider),
+            debug: {
+                dryRun: true,
+                saved: false,
+                stream: false,
+                limitations: built.debug.limitations,
+            },
+        });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({
+            ok: false,
+            error: 'Generation failed',
+        });
+    }
 });
 
 router.post('/chats/:chatId/debug-prompt', async (req, res) => {

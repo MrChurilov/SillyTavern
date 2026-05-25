@@ -13,9 +13,17 @@
 
 - [x] append user message
 - [x] debug prompt
-- dry-run generation
+- [x] dry-run generation
 - persistent assistant reply
 - streaming
+
+### Provider / generation (later)
+
+- Support saved provider profiles
+- Reuse existing SillyTavern API connection settings where safe (without exposing keys in responses)
+- Add OpenRouter-specific optional headers later if needed
+- Add LM Studio local testing notes to HEADLESS.md as needed
+- Replace `simple-headless-v1` prompt with full PromptManager-compatible prompt builder later
 
 ### PromptManager parity (later)
 
@@ -26,6 +34,10 @@
   - examples/depth rules
   - macros
   - token budgeting/middle-out
+
+## Headless provider config (later)
+
+- Later support saved provider profiles / reuse SillyTavern configured API connections without exposing keys.
 
 ## Known limitations
 
