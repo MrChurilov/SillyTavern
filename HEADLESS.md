@@ -21,7 +21,7 @@ Default server URL: `http://127.0.0.1:8000`
 
 ## Default provider env config
 
-For local development, `POST .../generate-dry-run` and `POST .../generate` can omit `provider` in the request body when these environment variables are set on the server process. `body.provider` always overrides env when present.
+For local development, `POST .../generate-dry-run`, `POST .../generate`, and `POST .../generate-stream` can omit `provider` in the request body when these environment variables are set on the server process. `body.provider` always overrides env when present.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
@@ -651,6 +651,59 @@ Until headless API key auth is implemented, POST requests need a CSRF token or `
 
 ---
 
+### POST `/api/headless/chats/:chatId/generate-stream`
+
+Persistent **streaming** generation over **Server-Sent Events (SSE)**. Same optional user-message save, prompt build, and OpenAI-compatible provider model as [generate](#post-apiheadlesschatschatidgenerate). `provider` may be omitted when [env defaults](#default-provider-env-config) are set.
+
+**Flow**
+
+1. Optionally save a user message (same rules as `generate`: include `message` only when you want it persisted).
+2. Build prompt from the updated chat.
+3. Call `{baseUrl}/chat/completions` with `stream: true`.
+4. Stream token deltas to the client as SSE `token` events.
+5. After the provider stream completes, append the full assistant reply to the JSONL chat.
+6. Send a final SSE `done` event with `assistantMessage` and `chat`.
+
+The assistant line is saved **only after** the provider stream finishes successfully. If the client disconnects or the stream is interrupted, no partial assistant reply is written (see [docs/headless/TODO.md](docs/headless/TODO.md) for future cancel/partial-save work).
+
+If a user message is saved but the provider fails, the user line **remains saved**.
+
+**Body** — same shape as [generate](#post-apiheadlesschatschatidgenerate) (`message`, `provider`, `settings`).
+
+**Response** — `Content-Type: text/event-stream`
+
+| Event | Data |
+|-------|------|
+| `meta` | `{"ok":true,"stream":true,"saved":false}` |
+| `token` | `{"content":"..."}` per delta |
+| `done` | `{"ok":true,"saved":true,"assistantMessage":{...},"chat":{...}}` |
+| `error` | `{"ok":false,"error":"..."}` |
+
+**Before SSE headers** — JSON errors (same as `generate`): `400` invalid chat/provider/message, `404` not found, `500` other failure.
+
+**After SSE started** — provider or server failure sends `event: error` then ends the stream (no assistant save on provider/stream failure).
+
+**curl** (with CSRF disabled, env defaults, and `-N` to disable buffering):
+
+```bash
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -N -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-stream" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"What is my next order?","settings":{"temperature":0.9,"top_p":0.9,"max_tokens":512}}'
+```
+
+With explicit `provider`:
+
+```bash
+curl -N -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/generate-stream" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Hello","provider":{"type":"openai-compatible","baseUrl":"http://127.0.0.1:1234/v1","apiKey":"","model":"local-model"}}'
+```
+
+Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
+
+---
+
 ### POST `/api/headless/chats/:chatId/generate`
 
 Persistent generation: optionally save a user message, call an OpenAI-compatible provider, **save the assistant reply** to the JSONL chat, and return the updated chat. Same provider model as [generate-dry-run](#post-apiheadlesschatschatidgenerate-dry-run) (OpenRouter, LM Studio, other `/v1` endpoints). `provider` may be omitted when [env defaults](#default-provider-env-config) are set.
@@ -868,7 +921,7 @@ npm run start:no-csrf
 | Provider env status (`GET /provider/status`) | Implemented (read-only; no network) |
 | Character card active `chat` field | Not updated on create |
 | Prompt building | Simple headless only; full UI PromptManager parity not implemented |
-| Streaming | Not implemented |
+| Streaming (`POST /chats/:chatId/generate-stream`) | Implemented (SSE; saves assistant on complete) |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
 | World info / extensions | Not applied |
 | Group chats | Not supported |
@@ -902,4 +955,5 @@ cd tests && npm run test:unit -- headless-ids.test.js
 9. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
 10. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with env defaults (no `provider` in body) and with explicit `body.provider` override.
 11. `POST /api/headless/chats/:chatId/generate` saves assistant reply; reload chat in UI; user line persists if provider fails after user append.
-12. Generation responses never include `apiKey` in the `provider` object.
+12. `POST /api/headless/chats/:chatId/generate-stream` streams `token` events then `done`; chat file unchanged until stream completes; disconnect mid-stream leaves no partial assistant line.
+13. Generation responses never include `apiKey` in the `provider` object.

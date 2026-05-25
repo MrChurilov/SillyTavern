@@ -13,6 +13,7 @@ import { getChatLockKey, withHeadlessLock } from './locks.js';
 import { assertSafeCharacterId, getHeadlessCharacter, listHeadlessCharacters } from './characters.js';
 import {
     generateOpenAICompatibleChatCompletion,
+    generateOpenAICompatibleChatCompletionStream,
     HeadlessProviderRequestError,
     normalizeGenerationSettings,
     getHeadlessProviderStatusFromEnv,
@@ -21,6 +22,7 @@ import {
     sanitizeSettingsForResponse,
 } from './generation.js';
 import { buildSimpleHeadlessPrompt } from './prompt.js';
+import { setupSseHeaders, writeSseEvent } from './sse.js';
 
 export const router = express.Router();
 
@@ -38,6 +40,179 @@ router.get('/provider/status', (req, res) => {
             ok: false,
             error: 'Failed to read provider status',
         });
+    }
+});
+
+router.post('/chats/:chatId/generate-stream', async (req, res) => {
+    let sseStarted = false;
+
+    const endSseError = (errorMessage) => {
+        if (!sseStarted || res.writableEnded) {
+            return;
+        }
+        writeSseEvent(res, 'error', { ok: false, error: errorMessage });
+        res.end();
+    };
+
+    try {
+        const chatId = req.params.chatId;
+
+        await withHeadlessLock(getChatLockKey(chatId), async () => {
+            const provider = resolveHeadlessProvider(req.body?.provider);
+            if (!provider) {
+                return res.status(400).json({
+                    ok: false,
+                    error: 'Invalid provider config',
+                });
+            }
+
+            const settings = normalizeGenerationSettings(req.body?.settings);
+            const handle = req.user?.profile?.handle ?? DEFAULT_USER.handle;
+            const bodyMessage = req.body?.message;
+            const hasMessageKey = req.body != null && Object.hasOwn(req.body, 'message');
+
+            let chatForPrompt;
+
+            if (hasMessageKey) {
+                if (typeof bodyMessage !== 'string' || bodyMessage.trim().length === 0) {
+                    return res.status(400).json({
+                        ok: false,
+                        error: 'Message is required',
+                    });
+                }
+
+                const appendResult = await appendHeadlessUserMessageUnlocked(req.user.directories, chatId, {
+                    message: bodyMessage,
+                    userName: req.user?.profile?.name,
+                    handle,
+                });
+
+                if (appendResult === 'invalid_chat_id') {
+                    return res.status(400).json({
+                        ok: false,
+                        error: 'Invalid chat id',
+                    });
+                }
+                if (appendResult === 'invalid_message') {
+                    return res.status(400).json({
+                        ok: false,
+                        error: 'Message is required',
+                    });
+                }
+                if (appendResult === 'character_not_found') {
+                    return res.status(404).json({
+                        ok: false,
+                        error: 'Character not found',
+                    });
+                }
+                if (appendResult === 'chat_not_found') {
+                    return res.status(404).json({
+                        ok: false,
+                        error: 'Chat not found',
+                    });
+                }
+
+                chatForPrompt = appendResult.chat;
+            } else {
+                const chatResult = await loadHeadlessChat(req.user.directories, chatId);
+                if (chatResult === 'invalid_chat_id') {
+                    return res.status(400).json({
+                        ok: false,
+                        error: 'Invalid chat id',
+                    });
+                }
+                if (chatResult === 'character_not_found') {
+                    return res.status(404).json({
+                        ok: false,
+                        error: 'Character not found',
+                    });
+                }
+                if (chatResult === 'chat_not_found') {
+                    return res.status(404).json({
+                        ok: false,
+                        error: 'Chat not found',
+                    });
+                }
+
+                chatForPrompt = chatResult.chat;
+            }
+
+            const character = await getHeadlessCharacter(req.user.directories, chatForPrompt.characterId);
+            if (!character) {
+                return res.status(404).json({
+                    ok: false,
+                    error: 'Character not found',
+                });
+            }
+
+            const built = buildSimpleHeadlessPrompt({
+                character,
+                chat: chatForPrompt,
+            });
+
+            setupSseHeaders(res);
+            sseStarted = true;
+            writeSseEvent(res, 'meta', { ok: true, stream: true, saved: false });
+
+            const abortController = new AbortController();
+            req.on('close', () => {
+                if (!res.writableEnded) {
+                    abortController.abort();
+                }
+            });
+
+            const genStarted = new Date().toISOString();
+            let reply;
+            try {
+                reply = await generateOpenAICompatibleChatCompletionStream({
+                    provider,
+                    settings,
+                    messages: built.prompt.messages,
+                    onToken: (delta) => {
+                        writeSseEvent(res, 'token', { content: delta });
+                    },
+                    signal: abortController.signal,
+                });
+            } catch (err) {
+                if (err instanceof HeadlessProviderRequestError) {
+                    endSseError('LLM provider request failed');
+                    return;
+                }
+                throw err;
+            }
+
+            const genFinished = new Date().toISOString();
+            const assistantResult = await appendHeadlessAssistantMessageUnlocked(req.user.directories, chatId, {
+                content: reply.content,
+                characterName: character.name,
+                model: provider.model,
+                providerType: provider.type,
+                genStarted,
+                genFinished,
+                handle,
+            });
+
+            if (typeof assistantResult === 'string') {
+                throw new Error(`Failed to save assistant message: ${assistantResult}`);
+            }
+
+            writeSseEvent(res, 'done', {
+                ok: true,
+                saved: true,
+                assistantMessage: assistantResult.message,
+                chat: assistantResult.chat,
+            });
+            res.end();
+        });
+    } catch (err) {
+        console.error(err);
+        if (!sseStarted) {
+            return res.status(500).json({
+                ok: false,
+                error: 'Generation failed',
+            });
+        }
+        endSseError('Generation failed');
     }
 });
 

@@ -15,8 +15,11 @@
 - [x] debug prompt
 - [x] dry-run generation
 - [x] persistent assistant reply
-- streaming
+- [x] streaming (`POST /chats/:chatId/generate-stream`; SSE; saves assistant on complete)
 - Add transaction/rollback or explicit failed-generation marker if provider fails after user message append
+- Cancellation/abort endpoint for in-flight generate-stream
+- Optional partial assistant save on interrupted stream
+- External/distributed lock for multi-process deployments
 - Add token usage logging later
 
 ### Provider / generation (later)
@@ -40,7 +43,7 @@
 
 ## Headless provider config
 
-- Implemented: `HEADLESS_PROVIDER_*` env vars for `generate` / `generate-dry-run` when `body.provider` is omitted.
+- Implemented: `HEADLESS_PROVIDER_*` env vars for `generate` / `generate-dry-run` / `generate-stream` when `body.provider` is omitted.
 - Implemented: `GET /api/headless/provider/status` (env status only; no LLM/network health check).
 - Later: saved provider profiles / reuse SillyTavern configured API connections without exposing keys.
 - Later: optional provider health check (e.g. `/models` ping) without exposing keys.

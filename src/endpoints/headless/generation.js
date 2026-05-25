@@ -230,6 +230,156 @@ export async function generateOpenAICompatibleChatCompletion({ provider, setting
 }
 
 /**
+ * @param {ReadableStream<Uint8Array>} body
+ * @returns {AsyncGenerator<string>}
+ */
+async function* readStreamLines(body) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+
+            let newlineIndex;
+            while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
+                const line = buffer.slice(0, newlineIndex);
+                buffer = buffer.slice(newlineIndex + 1);
+                yield line;
+            }
+        }
+
+        if (buffer.length > 0) {
+            yield buffer;
+        }
+    } finally {
+        reader.releaseLock();
+    }
+}
+
+/**
+ * @param {string} line
+ * @returns {string | null} Parsed SSE data payload, or null to skip
+ */
+function parseOpenAIStreamDataLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) {
+        return null;
+    }
+
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') {
+        return null;
+    }
+
+    return payload;
+}
+
+/**
+ * @param {string} payload
+ * @returns {string | null} Content delta, if any
+ */
+function extractOpenAIStreamContentDelta(payload) {
+    /** @type {any} */
+    let json;
+    try {
+        json = JSON.parse(payload);
+    } catch {
+        throw new HeadlessProviderRequestError();
+    }
+
+    const delta = json?.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string' && delta.length > 0) {
+        return delta;
+    }
+
+    return null;
+}
+
+/**
+ * @param {{ provider: object, settings: object, messages: object[], onToken: (delta: string) => void | Promise<void>, signal?: AbortSignal }} params
+ * @returns {Promise<{ role: string, content: string }>}
+ */
+export async function generateOpenAICompatibleChatCompletionStream({ provider, settings, messages, onToken, signal }) {
+    const apiUrl = `${provider.baseUrl}/chat/completions`;
+    const headers = {
+        'Content-Type': 'application/json',
+    };
+
+    if (provider.apiKey.length > 0) {
+        headers.Authorization = `Bearer ${provider.apiKey}`;
+    }
+
+    const body = {
+        model: provider.model,
+        messages,
+        temperature: settings.temperature,
+        top_p: settings.top_p,
+        max_tokens: settings.max_tokens,
+        stream: true,
+    };
+
+    let response;
+    try {
+        response = await fetch(apiUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal,
+        });
+    } catch (err) {
+        if (signal?.aborted) {
+            throw new HeadlessProviderRequestError();
+        }
+        console.warn('Headless LLM stream fetch failed:', err?.message ?? err);
+        throw new HeadlessProviderRequestError();
+    }
+
+    if (!response.ok) {
+        console.warn('Headless LLM stream request failed:', response.status, response.statusText);
+        throw new HeadlessProviderRequestError();
+    }
+
+    if (!response.body) {
+        throw new HeadlessProviderRequestError();
+    }
+
+    let accumulated = '';
+
+    for await (const line of readStreamLines(response.body)) {
+        if (signal?.aborted) {
+            throw new HeadlessProviderRequestError();
+        }
+
+        const payload = parseOpenAIStreamDataLine(line);
+        if (!payload) {
+            continue;
+        }
+
+        const delta = extractOpenAIStreamContentDelta(payload);
+        if (delta) {
+            accumulated += delta;
+            await onToken(delta);
+        }
+    }
+
+    if (accumulated.length === 0) {
+        console.warn('Headless LLM stream missing assistant content');
+        throw new HeadlessProviderRequestError();
+    }
+
+    return {
+        role: 'assistant',
+        content: accumulated,
+    };
+}
+
+/**
  * @param {unknown} value
  * @param {number} defaultValue
  * @returns {number}
