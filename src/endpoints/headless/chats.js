@@ -434,3 +434,145 @@ export async function createHeadlessCharacterChat(directories, characterId, { ti
 
     return loaded;
 }
+
+/**
+ * @param {string} content JSONL file contents
+ * @returns {{ metadata: object, rawMessages: object[] }}
+ */
+function parseHeadlessJsonlRaw(content) {
+    const lines = content.split(/\r?\n/);
+    let metadata = {};
+
+    if (lines.length > 0 && lines[0].trim().length > 0) {
+        const parsed = tryParse(lines[0]);
+        if (parsed && typeof parsed === 'object') {
+            metadata = parsed;
+        }
+    }
+
+    const rawMessages = [];
+    for (let i = 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line.trim()) {
+            continue;
+        }
+        const parsed = tryParse(line);
+        if (parsed && typeof parsed === 'object') {
+            rawMessages.push(parsed);
+        }
+    }
+
+    return { metadata, rawMessages };
+}
+
+/**
+ * @param {object} metadata Chat header (line 0)
+ * @param {string | undefined} profileName req.user.profile.name
+ * @returns {string}
+ */
+function resolveHeadlessUserName(metadata, profileName) {
+    const headerName = metadata?.user_name;
+    if (typeof headerName === 'string' && headerName.length > 0 && headerName !== 'unused') {
+        return headerName;
+    }
+
+    // TODO: Resolve active SillyTavern persona name (settings/persona) for full UI parity.
+    if (typeof profileName === 'string' && profileName.trim().length > 0) {
+        return profileName.trim();
+    }
+
+    return 'User';
+}
+
+/**
+ * @param {string} userName
+ * @param {string} message Raw message text (not trimmed)
+ * @returns {object} SillyTavern-compatible user message line
+ */
+function buildHeadlessUserMessage(userName, message) {
+    const sendDate = new Date().toISOString();
+    return {
+        name: userName,
+        is_user: true,
+        is_system: false,
+        send_date: sendDate,
+        mes: message,
+        extra: {
+            isSmallSys: false,
+        },
+    };
+}
+
+/**
+ * @param {object} rawMessage
+ * @returns {object} Normalized message without raw
+ */
+function normalizeHeadlessMessageResponse(rawMessage) {
+    const { raw, ...message } = normalizeHeadlessMessage(rawMessage);
+    return message;
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
+ * @param {{ message: unknown, userName?: string, handle: string }} options
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | 'invalid_message' | { chat: object, message: object }>}
+ */
+export async function appendHeadlessUserMessage(directories, chatId, { message, userName, handle }) {
+    const decoded = decodeChatId(chatId);
+    if (!decoded) {
+        return 'invalid_chat_id';
+    }
+
+    if (typeof message !== 'string' || message.trim().length === 0) {
+        return 'invalid_message';
+    }
+
+    const { characterId, chatFile } = decoded;
+    const resolvedCharacters = path.resolve(directories.characters);
+    const characterPath = path.resolve(directories.characters, characterId);
+
+    if (!characterPath.startsWith(resolvedCharacters + path.sep) || !fs.existsSync(characterPath)) {
+        return 'character_not_found';
+    }
+
+    const chatFolder = getCharacterChatFolder(directories, characterId);
+    if (!chatFolder) {
+        return 'invalid_chat_id';
+    }
+
+    const chatFilePath = path.resolve(chatFolder, chatFile);
+    if (!chatFilePath.startsWith(chatFolder + path.sep)) {
+        return 'invalid_chat_id';
+    }
+
+    if (!fs.existsSync(chatFilePath)) {
+        return 'chat_not_found';
+    }
+
+    let content;
+    try {
+        content = await fs.promises.readFile(chatFilePath, 'utf8');
+    } catch (err) {
+        console.warn('Could not read headless chat file:', chatFile, err?.message ?? err);
+        return 'chat_not_found';
+    }
+
+    const { metadata, rawMessages } = parseHeadlessJsonlRaw(content);
+    const resolvedUserName = resolveHeadlessUserName(metadata, userName);
+    const rawUserMessage = buildHeadlessUserMessage(resolvedUserName, message);
+    const chatData = [metadata, ...rawMessages, rawUserMessage];
+    const cardName = path.parse(characterId).name;
+
+    await trySaveChat(chatData, chatFilePath, true, handle, cardName, directories.backups);
+
+    const loaded = await loadHeadlessChat(directories, chatId);
+    if (loaded === 'invalid_chat_id' || loaded === 'character_not_found' || loaded === 'chat_not_found') {
+        throw new Error('Failed to load chat after append');
+    }
+
+    return {
+        chat: loaded.chat,
+        message: normalizeHeadlessMessageResponse(rawUserMessage),
+    };
+}

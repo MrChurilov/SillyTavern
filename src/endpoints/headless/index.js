@@ -1,13 +1,56 @@
 import express from 'express';
 
 import { DEFAULT_USER } from '../../constants.js';
-import { createHeadlessCharacterChat, listHeadlessCharacterChats, loadHeadlessChat } from './chats.js';
+import { appendHeadlessUserMessage, createHeadlessCharacterChat, listHeadlessCharacterChats, loadHeadlessChat } from './chats.js';
 import { assertSafeCharacterId, getHeadlessCharacter, listHeadlessCharacters } from './characters.js';
 
 export const router = express.Router();
 
 router.get('/health', (req, res) => {
     res.json({ ok: true, mode: 'headless' });
+});
+
+router.post('/chats/:chatId/messages', async (req, res) => {
+    try {
+        const result = await appendHeadlessUserMessage(req.user.directories, req.params.chatId, {
+            message: req.body?.message,
+            userName: req.user?.profile?.name,
+            handle: req.user?.profile?.handle ?? DEFAULT_USER.handle,
+        });
+
+        if (result === 'invalid_chat_id') {
+            return res.status(400).json({
+                ok: false,
+                error: 'Invalid chat id',
+            });
+        }
+        if (result === 'invalid_message') {
+            return res.status(400).json({
+                ok: false,
+                error: 'Message is required',
+            });
+        }
+        if (result === 'character_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Character not found',
+            });
+        }
+        if (result === 'chat_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Chat not found',
+            });
+        }
+
+        res.json({ ok: true, message: result.message, chat: result.chat });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({
+            ok: false,
+            error: 'Failed to append message',
+        });
+    }
 });
 
 router.get('/chats/:chatId', async (req, res) => {

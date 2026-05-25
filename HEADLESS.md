@@ -7,6 +7,7 @@ Related design docs:
 - [HEADLESS_PLAN.md](HEADLESS_PLAN.md)
 - [docs/headless/FLOW_TRACE.md](docs/headless/FLOW_TRACE.md)
 - [docs/headless/STORAGE_TRACE.md](docs/headless/STORAGE_TRACE.md)
+- [docs/headless/TODO.md](docs/headless/TODO.md)
 
 ## Authentication
 
@@ -302,6 +303,69 @@ curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
 
 ---
 
+### POST `/api/headless/chats/:chatId/messages`
+
+Append a user message to an existing JSONL chat. **No LLM call**, prompt building, or assistant reply in this phase.
+
+**Body**
+
+```json
+{
+  "message": "Yes, I can follow orders."
+}
+```
+
+`message` must be a non-empty string (whitespace-only is rejected). The stored text is the request body value as sent (not trimmed).
+
+User `name` on the message line: chat header `user_name` when set and not `unused`, else `req.user.profile.name`, else `"User"`.
+
+**Response** `200`
+
+```json
+{
+  "ok": true,
+  "message": {
+    "role": "user",
+    "name": "Jojo",
+    "content": "Yes, I can follow orders.",
+    "sendDate": "2026-05-25T15:30:00.000Z"
+  },
+  "chat": {
+    "id": "eyJjaGFyYWN0ZXJJZCI6...",
+    "characterId": "Seraphina.png",
+    "fileName": "Seraphina - 2026-05-20@19h59m05s790ms.jsonl",
+    "title": "Seraphina - 2026-05-20@19h59m05s790ms",
+    "metadata": { "chat_metadata": {}, "user_name": "Jojo", "character_name": "Seraphina" },
+    "messages": []
+  }
+}
+```
+
+`chat` is the full normalized chat after append (same shape as `GET /chats/:chatId`).
+
+**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+
+**400** — missing/empty `message`: `{ "ok": false, "error": "Message is required" }`
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+
+**500** — save failure: `{ "ok": false, "error": "Failed to append message" }`
+
+**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
+
+```bash
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/messages" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Yes, I can follow orders."}' | jq
+```
+
+Until headless API key auth is implemented, POST requests need a CSRF token or `npm run start:no-csrf` for curl (see [Authentication](#authentication)).
+
+---
+
 ## curl examples
 
 Replace host/port and character names for your install.
@@ -327,6 +391,11 @@ curl -s -X POST 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/cha
 # Load chat (id from chat list)
 CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
 curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
+
+# Append user message (CSRF disabled example)
+curl -s -X POST "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}/messages" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Yes, I can follow orders."}' | jq
 ```
 
 With CSRF enabled, obtain a token from the browser session:
@@ -356,7 +425,7 @@ npm run start:no-csrf
 
 ---
 
-## Current limitations (Phase 1)
+## Current limitations
 
 | Area | Status |
 |------|--------|
@@ -365,16 +434,16 @@ npm run start:no-csrf
 | Character chat list (`GET /characters/:id/chats`) | Implemented (read-only) |
 | Chat load (`GET /chats/:chatId`) | Implemented (read-only) |
 | Chat create (`POST /characters/:id/chats`) | Implemented |
+| Append/save user messages (`POST /chats/:chatId/messages`) | Implemented (user only; no LLM) |
 | Character card active `chat` field | Not updated on create |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |
-| Append/save messages | Not implemented |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
 | World info / extensions | Not applied |
 | Group chats | Not supported |
 | API key auth | Not implemented (session/default user only) |
-| Message POST concurrency | Lock helper exists; only used on create chat today |
+| Per-chat write lock | Not implemented |
 
 ---
 
@@ -396,3 +465,4 @@ cd tests && npm run test:unit -- headless-ids.test.js
 4. `POST .../chats` creates a `.jsonl` file under `data/default-user/chats/{basename}/`.
 5. Open SillyTavern UI — the new chat appears in the character's chat list.
 6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
+7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
