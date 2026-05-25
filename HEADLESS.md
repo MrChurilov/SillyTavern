@@ -194,24 +194,25 @@ curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq
 
 ### POST `/api/headless/characters/:characterId/chats`
 
-Create a new JSONL chat compatible with the SillyTavern UI.
+Create a new JSONL chat compatible with the SillyTavern UI. Returns the normalized chat (same shape as `GET /chats/:chatId`).
 
 **Body**
 
 ```json
 {
-  "title": "optional title"
+  "title": "Headless test"
 }
 ```
 
-If `title` is omitted, the basename follows UI convention: `{character.name} - {humanizedDateTime()}`.
+If `title` is omitted or empty, the basename prefix is the character `name`, or the PNG basename without `.png`.
+
+Chat file basename: `{title} - {humanizedDateTime()}.jsonl` (e.g. `Headless test - 2026-05-25@15h00m00s000ms.jsonl`).
 
 The server:
 
-1. Writes `{DATA_ROOT}/{handle}/chats/{characterBasename}/{chatBasename}.jsonl`
-2. Sets line 0 to a standard chat header (`chat_metadata`, `user_name`, `character_name`)
-3. Inserts `first_mes` as the first assistant message when present (no regex pass — see limitations)
-4. Updates the character card `chat` field (same as UI after **New Chat**)
+1. Creates `{DATA_ROOT}/{handle}/chats/{characterBasename}/` if missing
+2. Writes a JSONL file (line 0 = header with `chat_metadata.integrity`, optional `first_mes` as first assistant message)
+3. Does **not** update the character card `chat` field or PNG (see limitations)
 
 **Response** `201`
 
@@ -219,21 +220,38 @@ The server:
 {
   "ok": true,
   "chat": {
-    "id": "Seraphina.png::My%20Session",
+    "id": "eyJjaGFyYWN0ZXJJZCI6...",
     "characterId": "Seraphina.png",
-    "title": "My Session",
-    "metadata": { "integrity": "...", "title": "My Session" },
+    "fileName": "Headless test - 2026-05-25@15h00m00s000ms.jsonl",
+    "title": "Headless test - 2026-05-25@15h00m00s000ms",
+    "metadata": {
+      "chat_metadata": { "integrity": "...", "tainted": true },
+      "user_name": "unused",
+      "character_name": "unused"
+    },
     "messages": [
       {
         "role": "assistant",
         "name": "Seraphina",
-        "content": "Hello!",
-        "sendDate": 1716556200000,
+        "content": "...",
+        "sendDate": "2026-05-25T15:00:00.000Z",
         "raw": { }
       }
     ]
   }
 }
+```
+
+**400** — invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**curl** (with CSRF disabled, e.g. `npm run start:no-csrf`):
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Headless test"}' | jq
 ```
 
 ---
@@ -346,10 +364,12 @@ npm run start:no-csrf
 | Single character (`GET /characters/:id`) | Implemented (read-only) |
 | Character chat list (`GET /characters/:id/chats`) | Implemented (read-only) |
 | Chat load (`GET /chats/:chatId`) | Implemented (read-only) |
+| Chat create (`POST /characters/:id/chats`) | Implemented |
+| Character card active `chat` field | Not updated on create |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |
-| Append/save messages | Not implemented (create + read only) |
+| Append/save messages | Not implemented |
 | `first_mes` regex / macros | Raw card text only (UI applies regex via `getRegexedString`) |
 | World info / extensions | Not applied |
 | Group chats | Not supported |

@@ -1,9 +1,13 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { tryParse } from '../../util.js';
+import sanitize from 'sanitize-filename';
 
-import { assertSafeCharacterId } from './characters.js';
+import { trySaveChat } from '../chats.js';
+import { humanizedDateTime, sanitizeSafeCharacterReplacements, tryParse } from '../../util.js';
+
+import { assertSafeCharacterId, getHeadlessCharacter } from './characters.js';
 
 /**
  * @param {{ characterId: string, chatFile: string }} params
@@ -271,4 +275,162 @@ export async function loadHeadlessChat(directories, chatId) {
             messages,
         },
     };
+}
+
+/**
+ * @param {string | undefined} title Optional title from request body
+ * @param {string} fallback Character name or PNG basename
+ * @returns {string | null} Safe chat basename prefix, or null if unsafe
+ */
+function sanitizeChatTitlePrefix(title, fallback) {
+    let prefix = typeof title === 'string' ? title.trim() : '';
+    if (!prefix) {
+        prefix = fallback;
+    }
+
+    prefix = sanitize(prefix, { replacement: sanitizeSafeCharacterReplacements }).trim();
+    if (!prefix) {
+        prefix = fallback;
+    }
+
+    if (prefix.includes('/') || prefix.includes('\\')) {
+        return null;
+    }
+
+    return prefix;
+}
+
+/**
+ * @param {string} chatFolder
+ * @param {string} basename Chat basename without .jsonl
+ * @returns {string} Unique .jsonl filename
+ */
+function getUniqueChatFileName(chatFolder, basename) {
+    let fileName = `${basename}.jsonl`;
+    if (!fs.existsSync(path.join(chatFolder, fileName))) {
+        return fileName;
+    }
+
+    const suffix = crypto.randomBytes(4).toString('hex');
+    fileName = `${basename}-${suffix}.jsonl`;
+    if (!fs.existsSync(path.join(chatFolder, fileName))) {
+        return fileName;
+    }
+
+    let counter = 1;
+    while (counter < 10000) {
+        fileName = `${basename}-${suffix}-${counter}.jsonl`;
+        if (!fs.existsSync(path.join(chatFolder, fileName))) {
+            return fileName;
+        }
+        counter++;
+    }
+
+    return `${basename}-${crypto.randomUUID()}.jsonl`;
+}
+
+/**
+ * @returns {object} SillyTavern-compatible chat header (line 0)
+ */
+function buildHeadlessChatHeader() {
+    return {
+        chat_metadata: {
+            integrity: crypto.randomUUID(),
+            note_prompt: '',
+            note_interval: 1,
+            note_position: 1,
+            note_depth: 4,
+            note_role: 0,
+            tainted: true,
+            timedWorldInfo: {
+                sticky: {},
+                cooldown: {},
+            },
+        },
+        user_name: 'unused',
+        character_name: 'unused',
+    };
+}
+
+/**
+ * @param {{ name: string, first_mes: string }} character Normalized headless character
+ * @returns {object | null} First assistant message, or null if no first_mes
+ */
+function buildHeadlessFirstMessage(character) {
+    const firstMes = (character.first_mes ?? '').trim();
+    if (!firstMes) {
+        return null;
+    }
+
+    const sendDate = new Date().toISOString();
+    return {
+        name: character.name,
+        is_user: false,
+        is_system: false,
+        send_date: sendDate,
+        mes: firstMes,
+        extra: {},
+        swipes: [firstMes],
+        swipe_id: 0,
+        swipe_info: [
+            {
+                send_date: sendDate,
+                extra: {},
+            },
+        ],
+    };
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} characterId Safe PNG filename
+ * @param {{ title?: string, handle: string }} options
+ * @returns {Promise<'not_found' | { chat: object }>}
+ */
+export async function createHeadlessCharacterChat(directories, characterId, { title, handle }) {
+    const character = await getHeadlessCharacter(directories, characterId);
+    if (!character) {
+        return 'not_found';
+    }
+
+    const chatFolder = getCharacterChatFolder(directories, characterId);
+    if (!chatFolder) {
+        throw new Error('Invalid character chat folder');
+    }
+
+    if (!fs.existsSync(chatFolder)) {
+        fs.mkdirSync(chatFolder, { recursive: true });
+    }
+
+    const fallbackName = character.name || path.parse(characterId).name;
+    const titlePrefix = sanitizeChatTitlePrefix(title, fallbackName);
+    if (!titlePrefix) {
+        throw new Error('Invalid chat title');
+    }
+
+    const chatBasename = `${titlePrefix} - ${humanizedDateTime()}`;
+    const chatFile = getUniqueChatFileName(chatFolder, chatBasename);
+    const chatFilePath = path.resolve(chatFolder, chatFile);
+
+    if (!chatFilePath.startsWith(chatFolder + path.sep)) {
+        throw new Error('Invalid chat file path');
+    }
+
+    const chatData = [buildHeadlessChatHeader()];
+    const firstMessage = buildHeadlessFirstMessage(character);
+    if (firstMessage) {
+        chatData.push(firstMessage);
+    }
+
+    const cardName = path.parse(characterId).name;
+    // Same contract as POST /api/chats/save: absolute path to the .jsonl under directories.chats/{cardName}/
+    await trySaveChat(chatData, chatFilePath, true, handle, cardName, directories.backups);
+
+    const chatId = encodeChatId({ characterId, chatFile });
+    const loaded = await loadHeadlessChat(directories, chatId);
+    if (loaded === 'invalid_chat_id' || loaded === 'character_not_found' || loaded === 'chat_not_found') {
+        throw new Error('Failed to load chat after create');
+    }
+
+    return loaded;
 }
