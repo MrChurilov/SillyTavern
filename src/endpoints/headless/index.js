@@ -1,12 +1,44 @@
 import express from 'express';
 
-import { listHeadlessCharacterChats } from './chats.js';
+import { listHeadlessCharacterChats, loadHeadlessChat } from './chats.js';
 import { assertSafeCharacterId, getHeadlessCharacter, listHeadlessCharacters } from './characters.js';
 
 export const router = express.Router();
 
 router.get('/health', (req, res) => {
     res.json({ ok: true, mode: 'headless' });
+});
+
+router.get('/chats/:chatId', async (req, res) => {
+    try {
+        const result = await loadHeadlessChat(req.user.directories, req.params.chatId);
+        if (result === 'invalid_chat_id') {
+            return res.status(400).json({
+                ok: false,
+                error: 'Invalid chat id',
+            });
+        }
+        if (result === 'character_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Character not found',
+            });
+        }
+        if (result === 'chat_not_found') {
+            return res.status(404).json({
+                ok: false,
+                error: 'Chat not found',
+            });
+        }
+
+        res.json({ ok: true, ...result });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({
+            ok: false,
+            error: 'Failed to load chat',
+        });
+    }
 });
 
 router.get('/characters', async (req, res) => {

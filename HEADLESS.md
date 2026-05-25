@@ -34,7 +34,7 @@ Example payload before encoding:
 { "characterId": "Seraphina.png", "chatFile": "Seraphina - 2026-05-20@19h59m05s790ms.jsonl" }
 ```
 
-Helper: `encodeChatId` in `src/endpoints/headless/chats.js`. `decodeChatId` is not implemented yet (used by `GET /chats/:chatId` in a later phase).
+Helpers: `encodeChatId`, `decodeChatId` in `src/endpoints/headless/chats.js`.
 
 Filesystem paths are never returned in API responses.
 
@@ -240,26 +240,46 @@ The server:
 
 ### GET `/api/headless/chats/:chatId`
 
-Load a chat by external `chatId`. **404** if missing.
+Load one JSONL chat by external `chatId` from `GET /characters/:characterId/chats`. **Read-only.**
 
 **Response**
 
 ```json
 {
-  "id": "Seraphina.png::My%20Session",
-  "characterId": "Seraphina.png",
-  "title": "My Session",
-  "metadata": { "integrity": "..." },
-  "messages": [
-    {
-      "role": "assistant",
-      "name": "Seraphina",
-      "content": "Hello!",
-      "sendDate": 1716556200000,
-      "raw": { }
-    }
-  ]
+  "ok": true,
+  "chat": {
+    "id": "eyJjaGFyYWN0ZXJJZCI6...",
+    "characterId": "Seraphina.png",
+    "fileName": "Seraphina - 2026-05-20@19h59m05s790ms.jsonl",
+    "title": "Seraphina - 2026-05-20@19h59m05s790ms",
+    "metadata": { "chat_metadata": {}, "user_name": "User", "character_name": "Seraphina" },
+    "messages": [
+      {
+        "role": "assistant",
+        "name": "Seraphina",
+        "content": "...",
+        "sendDate": 1716556200000,
+        "raw": { }
+      }
+    ]
+  }
 }
+```
+
+Line 0 of the JSONL file is `metadata`; following lines are messages. Malformed message lines are skipped. Each message includes `raw` for swipes/extra fields in later phases.
+
+**400** — invalid `chatId`: `{ "ok": false, "error": "Invalid chat id" }`
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**404** — chat file missing: `{ "ok": false, "error": "Chat not found" }`
+
+**curl**
+
+```bash
+# Take id from chat list, then load
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
+curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
 ```
 
 ---
@@ -286,8 +306,8 @@ curl -s -X POST 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/cha
   -H 'Content-Type: application/json' \
   -d '{"title":"Headless test chat"}' | jq
 
-# Load chat (encode the full chatId in the URL)
-CHAT_ID='Seraphina.png::Headless%20test%20chat'
+# Load chat (id from chat list)
+CHAT_ID=$(curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq -r '.chats[0].id')
 curl -s "http://127.0.0.1:8000/api/headless/chats/${CHAT_ID}" | jq
 ```
 
@@ -325,6 +345,7 @@ npm run start:no-csrf
 | Character list (`GET /characters`) | Implemented (read-only) |
 | Single character (`GET /characters/:id`) | Implemented (read-only) |
 | Character chat list (`GET /characters/:id/chats`) | Implemented (read-only) |
+| Chat load (`GET /chats/:chatId`) | Implemented (read-only) |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |

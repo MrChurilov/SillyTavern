@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { tryParse } from '../../util.js';
+
+import { assertSafeCharacterId } from './characters.js';
+
 /**
  * @param {{ characterId: string, chatFile: string }} params
  * @returns {string} URL-safe base64 external chat id
@@ -8,6 +12,69 @@ import path from 'node:path';
 export function encodeChatId({ characterId, chatFile }) {
     const payload = JSON.stringify({ characterId, chatFile });
     return Buffer.from(payload, 'utf8').toString('base64url');
+}
+
+/**
+ * @param {string} chatId External base64url chat id (may be URL-encoded)
+ * @returns {{ characterId: string, chatFile: string } | null}
+ */
+export function decodeChatId(chatId) {
+    if (typeof chatId !== 'string' || chatId.length === 0) {
+        return null;
+    }
+
+    let encoded = chatId;
+    try {
+        encoded = decodeURIComponent(chatId);
+    } catch {
+        return null;
+    }
+
+    let json;
+    try {
+        const jsonStr = Buffer.from(encoded, 'base64url').toString('utf8');
+        json = JSON.parse(jsonStr);
+    } catch {
+        return null;
+    }
+
+    if (!json || typeof json !== 'object') {
+        return null;
+    }
+
+    const { characterId, chatFile } = json;
+    if (typeof characterId !== 'string' || typeof chatFile !== 'string') {
+        return null;
+    }
+
+    const safeCharacterId = assertSafeCharacterId(characterId);
+    const safeChatFile = assertSafeChatFileName(chatFile);
+    if (!safeCharacterId || !safeChatFile) {
+        return null;
+    }
+
+    return { characterId: safeCharacterId, chatFile: safeChatFile };
+}
+
+/**
+ * @param {object} rawMessage Parsed JSONL message line
+ * @returns {object} Normalized headless message
+ */
+export function normalizeHeadlessMessage(rawMessage) {
+    let role = 'assistant';
+    if (rawMessage.is_user === true) {
+        role = 'user';
+    } else if (rawMessage.is_system === true) {
+        role = 'system';
+    }
+
+    return {
+        role,
+        name: rawMessage.name ?? '',
+        content: rawMessage.mes ?? '',
+        sendDate: rawMessage.send_date ?? rawMessage.sendDate ?? '',
+        raw: rawMessage,
+    };
 }
 
 /**
@@ -119,4 +186,89 @@ export async function listHeadlessCharacterChats(directories, characterId) {
         .sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
 
     return { characterId, chats };
+}
+
+/**
+ * @param {string} content JSONL file contents
+ * @returns {{ metadata: object, messages: object[] }}
+ */
+function parseHeadlessJsonl(content) {
+    const lines = content.split(/\r?\n/);
+    let metadata = {};
+
+    if (lines.length > 0 && lines[0].trim().length > 0) {
+        const parsed = tryParse(lines[0]);
+        if (parsed && typeof parsed === 'object') {
+            metadata = parsed;
+        }
+    }
+
+    const messages = [];
+    for (let i = 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line.trim()) {
+            continue;
+        }
+        const parsed = tryParse(line);
+        if (parsed && typeof parsed === 'object') {
+            messages.push(normalizeHeadlessMessage(parsed));
+        }
+    }
+
+    return { metadata, messages };
+}
+
+/**
+ * @param {import('../../users.js').UserDirectoryList} directories
+ * @param {string} chatId External base64url chat id
+ * @returns {Promise<'invalid_chat_id' | 'character_not_found' | 'chat_not_found' | { chat: object }>}
+ */
+export async function loadHeadlessChat(directories, chatId) {
+    const decoded = decodeChatId(chatId);
+    if (!decoded) {
+        return 'invalid_chat_id';
+    }
+
+    const { characterId, chatFile } = decoded;
+    const resolvedCharacters = path.resolve(directories.characters);
+    const characterPath = path.resolve(directories.characters, characterId);
+
+    if (!characterPath.startsWith(resolvedCharacters + path.sep) || !fs.existsSync(characterPath)) {
+        return 'character_not_found';
+    }
+
+    const chatFolder = getCharacterChatFolder(directories, characterId);
+    if (!chatFolder) {
+        return 'invalid_chat_id';
+    }
+
+    const chatFilePath = path.resolve(chatFolder, chatFile);
+    if (!chatFilePath.startsWith(chatFolder + path.sep)) {
+        return 'invalid_chat_id';
+    }
+
+    if (!fs.existsSync(chatFilePath)) {
+        return 'chat_not_found';
+    }
+
+    let content;
+    try {
+        content = await fs.promises.readFile(chatFilePath, 'utf8');
+    } catch (err) {
+        console.warn('Could not read headless chat file:', chatFile, err?.message ?? err);
+        return 'chat_not_found';
+    }
+
+    const { metadata, messages } = parseHeadlessJsonl(content);
+
+    return {
+        chat: {
+            id: chatId,
+            characterId,
+            fileName: chatFile,
+            title: path.parse(chatFile).name,
+            metadata,
+            messages,
+        },
+    };
 }
