@@ -26,15 +26,15 @@ Default server URL: `http://127.0.0.1:8000`
 
 ## External chat IDs
 
-Format: `{encodeURIComponent(characterId)}::{encodeURIComponent(chatBasename)}`
+**Phase 1.4:** URL-safe base64 (`base64url`) of JSON `{ "characterId": "<png>", "chatFile": "<name>.jsonl" }`.
 
-Example:
+Example payload before encoding:
 
+```json
+{ "characterId": "Seraphina.png", "chatFile": "Seraphina - 2026-05-20@19h59m05s790ms.jsonl" }
 ```
-Seraphina.png::Seraphina%20-%202024-5-24%4012h30m00s000ms
-```
 
-Helpers (server-side): `encodeChatId`, `decodeChatId`, `assertSafeCharacterId`, `assertSafeChatBasename` in `src/endpoints/headless/ids.js`.
+Helper: `encodeChatId` in `src/endpoints/headless/chats.js`. `decodeChatId` is not implemented yet (used by `GET /chats/:chatId` in a later phase).
 
 Filesystem paths are never returned in API responses.
 
@@ -148,23 +148,46 @@ curl -s 'http://127.0.0.1:8000/api/headless/characters/My%20Character.png' | jq
 
 ### GET `/api/headless/characters/:characterId/chats`
 
-List chats for a character.
+List existing JSONL chats for a character. **Read-only.** Chat folder is `{handle}/chats/{pngBasename}/` (PNG filename without `.png`).
 
 **Response**
 
 ```json
 {
+  "ok": true,
   "characterId": "Seraphina.png",
   "chats": [
     {
-      "id": "Seraphina.png::Seraphina%20-%202024-5-24%4012h30m00s000ms",
-      "fileName": "Seraphina - 2024-5-24@12h30m00s000ms",
-      "title": "Seraphina - 2024-5-24@12h30m00s000ms",
-      "lastModified": "2024-05-24T12:30:00.000Z",
-      "messageCount": 3
+      "id": "eyJjaGFyYWN0ZXJJZCI6...",
+      "fileName": "Seraphina - 2026-05-20@19h59m05s790ms.jsonl",
+      "title": "Seraphina - 2026-05-20@19h59m05s790ms",
+      "messageCount": 12,
+      "lastModified": "2026-05-20T19:59:05.790Z"
     }
   ]
 }
+```
+
+`id` is `encodeChatId({ characterId, chatFile })`. `messageCount` excludes the JSONL header line (line 0). Chats are sorted by `lastModified` descending.
+
+**Empty chat folder** (character exists, no chats yet):
+
+```json
+{
+  "ok": true,
+  "characterId": "Seraphina.png",
+  "chats": []
+}
+```
+
+**404** — character PNG missing: `{ "ok": false, "error": "Character not found" }`
+
+**400** — invalid `characterId`: `{ "ok": false, "error": "Invalid character id" }`
+
+**curl**
+
+```bash
+curl -s 'http://127.0.0.1:8000/api/headless/characters/Seraphina.png/chats' | jq
 ```
 
 ---
@@ -301,6 +324,7 @@ npm run start:no-csrf
 |------|--------|
 | Character list (`GET /characters`) | Implemented (read-only) |
 | Single character (`GET /characters/:id`) | Implemented (read-only) |
+| Character chat list (`GET /characters/:id/chats`) | Implemented (read-only) |
 | LLM generation | Not implemented |
 | Prompt building | Not implemented |
 | Streaming | Not implemented |
