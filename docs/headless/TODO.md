@@ -41,7 +41,9 @@
 ## Headless provider config
 
 - Implemented: `HEADLESS_PROVIDER_*` env vars for `generate` / `generate-dry-run` when `body.provider` is omitted.
+- Implemented: `GET /api/headless/provider/status` (env status only; no LLM/network health check).
 - Later: saved provider profiles / reuse SillyTavern configured API connections without exposing keys.
+- Later: optional provider health check (e.g. `/models` ping) without exposing keys.
 
 ## Known limitations
 

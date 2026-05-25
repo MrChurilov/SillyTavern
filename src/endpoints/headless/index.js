@@ -13,6 +13,7 @@ import {
     generateOpenAICompatibleChatCompletion,
     HeadlessProviderRequestError,
     normalizeGenerationSettings,
+    getHeadlessProviderStatusFromEnv,
     resolveHeadlessProvider,
     sanitizeProviderForResponse,
     sanitizeSettingsForResponse,
@@ -23,6 +24,19 @@ export const router = express.Router();
 
 router.get('/health', (req, res) => {
     res.json({ ok: true, mode: 'headless' });
+});
+
+router.get('/provider/status', (req, res) => {
+    try {
+        const status = getHeadlessProviderStatusFromEnv();
+        res.json({ ok: true, ...status });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({
+            ok: false,
+            error: 'Failed to read provider status',
+        });
+    }
 });
 
 router.post('/chats/:chatId/generate', async (req, res) => {

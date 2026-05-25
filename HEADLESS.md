@@ -57,6 +57,7 @@ npm run start:no-csrf
 1. With env configured, `generate-dry-run` works with a body containing only `message` and/or `settings` (no `provider`).
 2. With `body.provider` present, the request provider overrides env.
 3. Response `provider` object never includes `apiKey`.
+4. `GET /api/headless/provider/status` reports `configured: true` when env defaults are valid.
 
 ## Character IDs
 
@@ -95,6 +96,49 @@ Filesystem paths are never returned in API responses.
 ```
 
 `version` is included when readable from `package.json`.
+
+---
+
+### GET `/api/headless/provider/status`
+
+Read-only check of [default provider env config](#default-provider-env-config). Does **not** call the LLM or provider network APIs. Does **not** expose `HEADLESS_PROVIDER_API_KEY` (only `hasApiKey`).
+
+**Response** `200` — configured
+
+```json
+{
+  "ok": true,
+  "configured": true,
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "http://127.0.0.1:1234/v1",
+    "model": "local-model",
+    "hasApiKey": false
+  }
+}
+```
+
+**Response** `200` — not configured
+
+```json
+{
+  "ok": true,
+  "configured": false,
+  "provider": null,
+  "missing": [
+    "HEADLESS_PROVIDER_BASE_URL",
+    "HEADLESS_PROVIDER_MODEL"
+  ]
+}
+```
+
+`missing` lists required env vars that are unset or empty. If vars are set but invalid (bad URL, unsupported `type`), `configured` is `false` and `missing` may be empty.
+
+**curl**
+
+```bash
+curl -s http://127.0.0.1:8000/api/headless/provider/status | jq
+```
 
 ---
 
@@ -739,6 +783,9 @@ Replace host/port and character names for your install.
 # Health
 curl -s http://127.0.0.1:8000/api/headless/health | jq
 
+# Default provider env status (no LLM call)
+curl -s http://127.0.0.1:8000/api/headless/provider/status | jq
+
 # List characters
 curl -s http://127.0.0.1:8000/api/headless/characters | jq
 
@@ -818,6 +865,7 @@ npm run start:no-csrf
 | Debug prompt (`POST /chats/:chatId/debug-prompt`) | Implemented (`simple-headless-v1`; read-only) |
 | Dry-run generation (`POST /chats/:chatId/generate-dry-run`) | Implemented (OpenAI-compatible; no save) |
 | Persistent generation (`POST /chats/:chatId/generate`) | Implemented (saves assistant; optional user message) |
+| Provider env status (`GET /provider/status`) | Implemented (read-only; no network) |
 | Character card active `chat` field | Not updated on create |
 | Prompt building | Simple headless only; full UI PromptManager parity not implemented |
 | Streaming | Not implemented |
@@ -842,13 +890,14 @@ cd tests && npm run test:unit -- headless-ids.test.js
 ## Manual verification checklist
 
 1. `GET /api/headless/health` returns `{ ok: true, mode: "headless" }`.
-2. `GET /api/headless/characters` lists PNG characters under your data directory.
-3. `GET /api/headless/characters/:id` returns 404 for unknown PNGs.
-4. `POST .../chats` creates a `.jsonl` file under `data/default-user/chats/{basename}/`.
-5. Open SillyTavern UI — the new chat appears in the character's chat list.
-6. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
-7. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
-8. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
-9. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with env defaults (no `provider` in body) and with explicit `body.provider` override.
-10. `POST /api/headless/chats/:chatId/generate` saves assistant reply; reload chat in UI; user line persists if provider fails after user append.
-11. Generation responses never include `apiKey` in the `provider` object.
+2. `GET /api/headless/provider/status` returns `configured: true` when env is set; never includes `apiKey`.
+3. `GET /api/headless/characters` lists PNG characters under your data directory.
+4. `GET /api/headless/characters/:id` returns 404 for unknown PNGs.
+5. `POST .../chats` creates a `.jsonl` file under `data/default-user/chats/{basename}/`.
+6. Open SillyTavern UI — the new chat appears in the character's chat list.
+7. `GET /api/headless/chats/:chatId` returns header metadata and normalized messages.
+8. `POST /api/headless/chats/:chatId/messages` appends a user line; reload the chat in the UI to confirm.
+9. `POST /api/headless/chats/:chatId/debug-prompt` returns prompt messages; with `message` in body, `hasUnsavedLatestMessage` is true and the chat file is unchanged.
+10. `POST /api/headless/chats/:chatId/generate-dry-run` returns `reply.content`; chat file unchanged; test with env defaults (no `provider` in body) and with explicit `body.provider` override.
+11. `POST /api/headless/chats/:chatId/generate` saves assistant reply; reload chat in UI; user line persists if provider fails after user append.
+12. Generation responses never include `apiKey` in the `provider` object.

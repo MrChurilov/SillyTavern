@@ -94,6 +94,42 @@ export function resolveHeadlessProvider(requestProvider) {
 }
 
 /**
+ * Safe status of HEADLESS_PROVIDER_* env defaults (no network calls, no apiKey).
+ * @returns {{ configured: boolean, provider: object | null, missing: string[] }}
+ */
+export function getHeadlessProviderStatusFromEnv() {
+    const missing = [];
+    const baseUrl = process.env.HEADLESS_PROVIDER_BASE_URL?.trim();
+    const model = process.env.HEADLESS_PROVIDER_MODEL?.trim();
+
+    if (!baseUrl) {
+        missing.push('HEADLESS_PROVIDER_BASE_URL');
+    }
+    if (!model) {
+        missing.push('HEADLESS_PROVIDER_MODEL');
+    }
+
+    const provider = getDefaultHeadlessProviderFromEnv();
+    if (!provider) {
+        return {
+            configured: false,
+            provider: null,
+            missing,
+        };
+    }
+
+    return {
+        configured: true,
+        provider: {
+            type: provider.type,
+            baseUrl: provider.baseUrl,
+            model: provider.model,
+            hasApiKey: provider.apiKey.length > 0,
+        },
+    };
+}
+
+/**
  * @param {unknown} settings
  * @returns {{ temperature: number, top_p: number, max_tokens: number, stream: false }}
  */
