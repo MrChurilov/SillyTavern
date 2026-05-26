@@ -2,6 +2,7 @@
 
 ## Local testing
 
+- [x] Local server helper: `scripts/start-headless-local.ps1` (sets `HEADLESS_PROVIDER_*`, runs `start:no-csrf`)
 - Smoke test: `scripts/headless-smoke-test.ps1` - see [LOCAL_TESTS.md](./LOCAL_TESTS.md).
 
 ## Security / CSRF / Auth

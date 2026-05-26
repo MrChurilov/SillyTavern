@@ -7,26 +7,42 @@ The smoke script calls a **running** SillyTavern server. It creates a real chat 
 ## Prerequisites
 
 1. **LLM provider** reachable from the server (e.g. LM Studio on port 1234).
-2. **Provider env vars** set in the **same shell** that starts the server:
+2. **Start the server** with headless provider env (recommended):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-headless-local.ps1
+```
+
+Defaults: `openai-compatible`, base URL `http://127.0.0.1:1234/v1`, model `local-model`, empty API key, `npm run start:no-csrf`.
+
+Leave this terminal open. Default listen URL: `http://127.0.0.1:8000` (adjust if your config differs).
+
+### OpenRouter example
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-headless-local.ps1 `
+  -ProviderBaseUrl "https://openrouter.ai/api/v1" `
+  -ProviderModel "google/gemma-2-27b-it" `
+  -ProviderApiKey "sk-or-..."
+```
+
+The start script never prints the API key value.
+
+### Manual env setup (fallback)
+
+If you prefer not to use the helper script, set env in the **same shell** that runs npm, then start without CSRF:
 
 ```bat
 set HEADLESS_PROVIDER_TYPE=openai-compatible
 set HEADLESS_PROVIDER_BASE_URL=http://127.0.0.1:1234/v1
 set HEADLESS_PROVIDER_MODEL=local-model
 set HEADLESS_PROVIDER_API_KEY=
-```
-
-3. Start SillyTavern **without CSRF** for unattended POSTs:
-
-```bat
 npm run start:no-csrf
 ```
 
-Default listen URL: `http://127.0.0.1:8000` (adjust if your config differs).
-
 ## Smoke test script
 
-From the repository root:
+From the repository root (second terminal, while the server is running):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1
@@ -46,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1
 
 ### Examples
 
-Pick a specific character (Unicode filenames supported):
+Pick a specific character:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1 -CharacterId "Seraphina.png"
@@ -84,9 +100,9 @@ Output uses concise **PASS/FAIL** lines. API keys are never printed.
 
 | Symptom | Likely cause |
 |---------|----------------|
-| `HEADLESS_PROVIDER_* env is not configured` | Env vars not set in the server process (restart server after `set`) |
-| POST fails with CSRF / 403 | Server not started with `npm run start:no-csrf` |
-| `generate-dry-run` / `generate` 502 | LM Studio (or provider) not running or wrong `BASE_URL` / `MODEL` |
+| `HEADLESS_PROVIDER_* env is not configured` | Server not started via `start-headless-local.ps1` or manual env in the server shell |
+| POST fails with CSRF / 403 | Server not started with `start:no-csrf` (helper script default) |
+| `generate-dry-run` / `generate` 502 | LM Studio (or provider) not running or wrong base URL / model |
 | `generate-stream` curl failed | `curl.exe` not on PATH (Windows 10+ usually includes it) |
 | No characters | No `.png` files in your user `characters` folder |
 
