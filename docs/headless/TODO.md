@@ -1,5 +1,9 @@
 # Headless API - TODO
 
+## Local testing
+
+- Smoke test: `scripts/headless-smoke-test.ps1` - see [LOCAL_TESTS.md](./LOCAL_TESTS.md).
+
 ## Security / CSRF / Auth
 
 - Current write endpoints require CSRF or `npm run start:no-csrf` for curl testing.

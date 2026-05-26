@@ -1,4 +1,14 @@
 {
     "js/ts.tsdk.promptToUseWorkspaceVersion": true,
-    "js/ts.tsdk.path": "./node_modules/typescript/lib"
+    "js/ts.tsdk.path": "./node_modules/typescript/lib",
+    "files.encoding": "utf8",
+    "files.autoGuessEncoding": false,
+    "files.eol": "\n",
+    "files.insertFinalNewline": true,
+    "files.trimTrailingWhitespace": false,
+    "terminal.integrated.env.windows": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "NODE_OPTIONS": ""
+    }
 }
