@@ -940,6 +940,8 @@ Unit tests for chat/character id helpers:
 cd tests && npm run test:unit -- headless-ids.test.js
 ```
 
+**Console demo client** (interactive terminal chat, Node.js, no dependencies): see [docs/headless/DEMO_CLIENT.md](docs/headless/DEMO_CLIENT.md). Requires the server running with `HEADLESS_PROVIDER_*` env set. Supports streaming by default.
+
 **Local end-to-end smoke test** (PowerShell, no `jq`): see [docs/headless/LOCAL_TESTS.md](docs/headless/LOCAL_TESTS.md). Requires `npm run start:no-csrf`, `HEADLESS_PROVIDER_*` on the server, and a running LLM for generation steps.
 
 ---

@@ -19,6 +19,8 @@ const DEFAULT_TOP_P = 0.9;
  *   maxTokens: number,
  *   temperature: number,
  *   topP: number,
+ *   stream: boolean,
+ *   streamDebug: boolean,
  * }}
  */
 function parseArgs(argv) {
@@ -26,6 +28,8 @@ function parseArgs(argv) {
     let maxTokens = DEFAULT_MAX_TOKENS;
     let temperature = DEFAULT_TEMPERATURE;
     let topP = DEFAULT_TOP_P;
+    let stream = true;
+    let streamDebug = false;
 
     for (let i = 2; i < argv.length; i++) {
         const arg = argv[i];
@@ -37,6 +41,10 @@ function parseArgs(argv) {
             temperature = Number(argv[++i]);
         } else if (arg === '--top-p' && argv[i + 1]) {
             topP = Number(argv[++i]);
+        } else if (arg === '--no-stream') {
+            stream = false;
+        } else if (arg === '--stream-debug') {
+            streamDebug = true;
         }
     }
 
@@ -55,7 +63,89 @@ function parseArgs(argv) {
         maxTokens,
         temperature,
         topP,
+        stream,
+        streamDebug,
     };
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function normalizeSseText(text) {
+    return text.replace(/\r\n/g, '\n');
+}
+
+/**
+ * @param {string} block
+ * @returns {{ event: string, data: object } | null}
+ */
+function parseSseEventBlock(block) {
+    const trimmed = block.trim();
+    if (!trimmed) {
+        return null;
+    }
+
+    const lines = trimmed.split('\n');
+    let event = 'message';
+    const dataLines = [];
+
+    for (const line of lines) {
+        if (line.startsWith('event:')) {
+            event = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+        }
+    }
+
+    if (dataLines.length === 0) {
+        return null;
+    }
+
+    try {
+        const data = JSON.parse(dataLines.join('\n'));
+        return { event, data };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * @param {string} buffer Normalized SSE text (may end with a partial event)
+ * @returns {{ events: { event: string, data: object }[], rest: string }}
+ */
+function extractSseEvents(buffer) {
+    const parts = buffer.split('\n\n');
+    const rest = parts.pop() ?? '';
+    const events = [];
+
+    for (const part of parts) {
+        const parsed = parseSseEventBlock(part);
+        if (parsed) {
+            events.push(parsed);
+        }
+    }
+
+    return { events, rest };
+}
+
+/**
+ * @param {Response} response
+ * @param {string} path
+ * @returns {Promise<string>}
+ */
+async function formatHttpError(response, path) {
+    const text = await response.text();
+    try {
+        const body = JSON.parse(text);
+        return `POST ${path}: ${formatApiError(body)} (${response.status})`;
+    } catch {
+        const preview = text.trim().slice(0, 200);
+        if (preview) {
+            return `POST ${path}: ${preview} (${response.status})`;
+        }
+        return `POST ${path}: HTTP ${response.status}`;
+    }
 }
 
 /**
@@ -157,8 +247,9 @@ async function apiPost(baseUrl, path, payload) {
 
 /**
  * @param {string} baseUrl
+ * @param {boolean} stream
  */
-async function printStartupStatus(baseUrl) {
+async function printStartupStatus(baseUrl, stream) {
     const health = await apiGet(baseUrl, '/api/headless/health');
     const providerStatus = await apiGet(baseUrl, '/api/headless/provider/status');
 
@@ -179,6 +270,8 @@ async function printStartupStatus(baseUrl) {
             console.log(`  baseUrl: ${provider.baseUrl}`);
         }
     }
+
+    console.log(`Generation: ${stream ? 'streaming' : 'non-streaming'}`);
     console.log('');
 }
 
@@ -334,17 +427,20 @@ function renderChat(chat, characterName) {
     console.log('');
 }
 
-function printHelp() {
+/**
+ * @param {boolean} stream
+ */
+function printHelp(stream) {
     console.log('');
-    console.log('Commands:');
-    console.log('  /help   - show commands');
-    console.log('  /exit   - exit');
-    console.log('  /reload - reload current chat');
-    console.log('  /chats  - choose another chat');
-    console.log('  /chars  - choose another character');
+    console.log('Commands: /help, /exit, /reload, /chats, /chars');
     console.log('');
-    console.log('Normal text sends a non-streaming generation request (POST /generate).');
-    console.log('Streaming will be added in a later demo phase.');
+    if (stream) {
+        console.log('Normal text sends streaming generation by default (POST /generate-stream).');
+        console.log('Use --no-stream to use non-streaming generation (POST /generate).');
+    } else {
+        console.log('Normal text sends non-streaming generation (POST /generate).');
+        console.log('Restart without --no-stream for streaming generation by default.');
+    }
     console.log('');
 }
 
@@ -367,11 +463,129 @@ async function generateReply(baseUrl, chatId, message, settings) {
 }
 
 /**
+ * @param {string} baseUrl
+ * @param {string} chatId
+ * @param {string} message
+ * @param {{ temperature: number, top_p: number, max_tokens: number }} settings
+ * @param {(content: string) => void} onToken
+ * @returns {Promise<{ ok: true, done: object } | { ok: false, error: string }>}
+ */
+async function generateReplyStream(baseUrl, chatId, message, settings, onToken) {
+    const path = chatApiPath(chatId, '/generate-stream');
+    const url = `${baseUrl}${path}`;
+
+    let response;
+    try {
+        response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({ message, settings }),
+        });
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: `POST ${path}: ${msg}` };
+    }
+
+    if (!response.ok) {
+        const error = await formatHttpError(response, path);
+        return { ok: false, error };
+    }
+
+    if (!response.body) {
+        return { ok: false, error: `POST ${path}: empty response body` };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    /**
+     * @param {{ event: string, data: object }} parsed
+     * @returns {{ ok: true, done: object } | { ok: false, error: string } | null}
+     */
+    const handleParsedEvent = (parsed) => {
+        const { event, data } = parsed;
+
+        if (event === 'token') {
+            if (data && typeof data.content === 'string') {
+                onToken(data.content);
+            }
+            return null;
+        }
+        if (event === 'error') {
+            return { ok: false, error: formatApiError(data) };
+        }
+        if (event === 'done') {
+            return { ok: true, done: data };
+        }
+        return null;
+    };
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+            buffer = normalizeSseText(buffer);
+
+            const { events, rest } = extractSseEvents(buffer);
+            buffer = rest;
+
+            for (const parsed of events) {
+                const outcome = handleParsedEvent(parsed);
+                if (outcome) {
+                    return outcome;
+                }
+            }
+        }
+
+        buffer += decoder.decode();
+        buffer = normalizeSseText(buffer);
+
+        const { events, rest } = extractSseEvents(buffer);
+        for (const parsed of events) {
+            const outcome = handleParsedEvent(parsed);
+            if (outcome) {
+                return outcome;
+            }
+        }
+
+        const trailing = parseSseEventBlock(rest);
+        if (trailing) {
+            const outcome = handleParsedEvent(trailing);
+            if (outcome) {
+                return outcome;
+            }
+        }
+
+        return { ok: false, error: 'Stream ended without done event' };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: msg };
+    }
+}
+
+/**
+ * @param {{ maxTokens: number, temperature: number, topP: number }} genOptions
+ * @returns {{ temperature: number, top_p: number, max_tokens: number }}
+ */
+function buildGenerationSettings(genOptions) {
+    return {
+        temperature: genOptions.temperature,
+        top_p: genOptions.topP,
+        max_tokens: genOptions.maxTokens,
+    };
+}
+
+/**
  * @param {import('node:readline/promises').Interface} rl
  * @param {string} baseUrl
  * @param {{ id: string, name: string }} character
  * @param {string} chatId
- * @param {{ maxTokens: number, temperature: number, topP: number }} genOptions
+ * @param {{ maxTokens: number, temperature: number, topP: number, stream: boolean, streamDebug: boolean }} genOptions
  * @returns {Promise<'exit' | 'chars' | 'chats'>}
  */
 async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
@@ -389,7 +603,7 @@ async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
         const lower = line.toLowerCase();
 
         if (lower === '/help') {
-            printHelp();
+            printHelp(genOptions.stream);
             continue;
         }
         if (lower === '/exit') {
@@ -411,12 +625,42 @@ async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
             continue;
         }
 
+        const settings = buildGenerationSettings(genOptions);
+
+        if (genOptions.stream) {
+            console.log(`${label} is typing...`);
+            console.log(`${label}:`);
+
+            let streamEventCount = 0;
+            let streamCharCount = 0;
+
+            const result = await generateReplyStream(baseUrl, chatId, line, settings, (token) => {
+                if (genOptions.streamDebug) {
+                    streamEventCount += 1;
+                    streamCharCount += token.length;
+                }
+                process.stdout.write(token);
+            });
+            console.log('');
+
+            if (genOptions.streamDebug) {
+                console.log(`Stream events: ${streamEventCount}`);
+                console.log(`Stream chars: ${streamCharCount}`);
+            }
+
+            if (!result.ok) {
+                console.log(result.error);
+                continue;
+            }
+
+            if (result.done?.chat) {
+                chat = result.done.chat;
+            }
+            continue;
+        }
+
         console.log(`${label} is thinking...`);
-        const result = await generateReply(baseUrl, chatId, line, {
-            temperature: genOptions.temperature,
-            top_p: genOptions.topP,
-            max_tokens: genOptions.maxTokens,
-        });
+        const result = await generateReply(baseUrl, chatId, line, settings);
 
         if (!result.ok) {
             console.log(result.error);
@@ -439,7 +683,7 @@ async function main() {
     const rl = readline.createInterface({ input, output });
 
     try {
-        await printStartupStatus(args.baseUrl);
+        await printStartupStatus(args.baseUrl, args.stream);
 
         characterLoop: while (true) {
             const character = await pickCharacter(rl, args.baseUrl);
@@ -457,6 +701,8 @@ async function main() {
                     maxTokens: args.maxTokens,
                     temperature: args.temperature,
                     topP: args.topP,
+                    stream: args.stream,
+                    streamDebug: args.streamDebug,
                 });
                 if (action === 'exit') {
                     break characterLoop;
