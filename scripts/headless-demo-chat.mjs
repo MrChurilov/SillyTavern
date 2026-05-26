@@ -1,26 +1,70 @@
 #!/usr/bin/env node
 /**
- * Headless API demo client (Phase 1): browse characters/chats and view messages.
- * No generation. Server must already be running.
+ * Headless API demo client: browse characters/chats, view messages, generate replies.
+ * Server must already be running. Uses server env provider defaults.
  */
 
 import readline from 'node:readline/promises';
 import process, { stdin as input, stdout as output } from 'node:process';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000';
+const DEFAULT_MAX_TOKENS = 512;
+const DEFAULT_TEMPERATURE = 0.9;
+const DEFAULT_TOP_P = 0.9;
 
 /**
  * @param {string[]} argv
- * @returns {string}
+ * @returns {{
+ *   baseUrl: string,
+ *   maxTokens: number,
+ *   temperature: number,
+ *   topP: number,
+ * }}
  */
-function parseBaseUrl(argv) {
+function parseArgs(argv) {
     let baseUrl = DEFAULT_BASE_URL;
+    let maxTokens = DEFAULT_MAX_TOKENS;
+    let temperature = DEFAULT_TEMPERATURE;
+    let topP = DEFAULT_TOP_P;
+
     for (let i = 2; i < argv.length; i++) {
-        if (argv[i] === '--base-url' && argv[i + 1]) {
+        const arg = argv[i];
+        if (arg === '--base-url' && argv[i + 1]) {
             baseUrl = argv[++i];
+        } else if (arg === '--max-tokens' && argv[i + 1]) {
+            maxTokens = Number(argv[++i]);
+        } else if (arg === '--temperature' && argv[i + 1]) {
+            temperature = Number(argv[++i]);
+        } else if (arg === '--top-p' && argv[i + 1]) {
+            topP = Number(argv[++i]);
         }
     }
-    return baseUrl.replace(/\/$/, '');
+
+    if (!Number.isFinite(maxTokens) || maxTokens < 1) {
+        throw new Error('--max-tokens must be a positive number');
+    }
+    if (!Number.isFinite(temperature)) {
+        throw new Error('--temperature must be a number');
+    }
+    if (!Number.isFinite(topP)) {
+        throw new Error('--top-p must be a number');
+    }
+
+    return {
+        baseUrl: baseUrl.replace(/\/$/, ''),
+        maxTokens,
+        temperature,
+        topP,
+    };
+}
+
+/**
+ * @param {string} chatId
+ * @param {string} [suffix]
+ * @returns {string}
+ */
+function chatApiPath(chatId, suffix = '') {
+    return `/api/headless/chats/${encodePathSegment(chatId)}${suffix}`;
 }
 
 /**
@@ -255,8 +299,7 @@ async function pickChat(rl, baseUrl, character) {
  * @returns {Promise<object>}
  */
 async function loadChat(baseUrl, chatId) {
-    const encodedChatId = encodePathSegment(chatId);
-    const data = await apiGet(baseUrl, `/api/headless/chats/${encodedChatId}`);
+    const data = await apiGet(baseUrl, chatApiPath(chatId));
     if (!data.chat) {
         throw new Error('Chat response missing chat object');
     }
@@ -300,6 +343,27 @@ function printHelp() {
     console.log('  /chats  - choose another chat');
     console.log('  /chars  - choose another character');
     console.log('');
+    console.log('Normal text sends a non-streaming generation request (POST /generate).');
+    console.log('Streaming will be added in a later demo phase.');
+    console.log('');
+}
+
+/**
+ * @param {string} baseUrl
+ * @param {string} chatId
+ * @param {string} message
+ * @param {{ temperature: number, top_p: number, max_tokens: number }} settings
+ * @returns {Promise<{ ok: true, body: object } | { ok: false, error: string }>}
+ */
+async function generateReply(baseUrl, chatId, message, settings) {
+    const path = chatApiPath(chatId, '/generate');
+    try {
+        const body = await apiPost(baseUrl, path, { message, settings });
+        return { ok: true, body };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: msg };
+    }
 }
 
 /**
@@ -307,11 +371,13 @@ function printHelp() {
  * @param {string} baseUrl
  * @param {{ id: string, name: string }} character
  * @param {string} chatId
+ * @param {{ maxTokens: number, temperature: number, topP: number }} genOptions
  * @returns {Promise<'exit' | 'chars' | 'chats'>}
  */
-async function chatLoop(rl, baseUrl, character, chatId) {
+async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
     let chat = await loadChat(baseUrl, chatId);
-    renderChat(chat, character.name);
+    const label = character.name || 'Assistant';
+    renderChat(chat, label);
 
     while (true) {
         const line = (await rl.question('You > ')).trim();
@@ -331,7 +397,7 @@ async function chatLoop(rl, baseUrl, character, chatId) {
         }
         if (lower === '/reload') {
             chat = await loadChat(baseUrl, chatId);
-            renderChat(chat, character.name);
+            renderChat(chat, label);
             continue;
         }
         if (lower === '/chats') {
@@ -345,31 +411,53 @@ async function chatLoop(rl, baseUrl, character, chatId) {
             continue;
         }
 
-        console.log('Generation is not implemented in Demo Phase 1. Use /help.');
+        console.log(`${label} is thinking...`);
+        const result = await generateReply(baseUrl, chatId, line, {
+            temperature: genOptions.temperature,
+            top_p: genOptions.topP,
+            max_tokens: genOptions.maxTokens,
+        });
+
+        if (!result.ok) {
+            console.log(result.error);
+            continue;
+        }
+
+        const content = result.body.assistantMessage?.content ?? '';
+        console.log(`${label}: ${content}`);
+        console.log('');
+
+        if (result.body.chat) {
+            chat = result.body.chat;
+        }
     }
 }
 
 async function main() {
-    const baseUrl = parseBaseUrl(process.argv);
+    const args = parseArgs(process.argv);
 
     const rl = readline.createInterface({ input, output });
 
     try {
-        await printStartupStatus(baseUrl);
+        await printStartupStatus(args.baseUrl);
 
         characterLoop: while (true) {
-            const character = await pickCharacter(rl, baseUrl);
+            const character = await pickCharacter(rl, args.baseUrl);
             if (!character) {
                 break;
             }
 
             chatPickerLoop: while (true) {
-                const chatId = await pickChat(rl, baseUrl, character);
+                const chatId = await pickChat(rl, args.baseUrl, character);
                 if (!chatId) {
                     break characterLoop;
                 }
 
-                let action = await chatLoop(rl, baseUrl, character, chatId);
+                let action = await chatLoop(rl, args.baseUrl, character, chatId, {
+                    maxTokens: args.maxTokens,
+                    temperature: args.temperature,
+                    topP: args.topP,
+                });
                 if (action === 'exit') {
                     break characterLoop;
                 }
