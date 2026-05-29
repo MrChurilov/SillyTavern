@@ -5,6 +5,7 @@
 - [x] Local server helper: `scripts/start-headless-local.ps1` (sets `HEADLESS_PROVIDER_*`, runs `start:no-csrf`)
 - Smoke test: `scripts/headless-smoke-test.ps1` (`-SkipLlm` for quick checks without generation) - see [LOCAL_TESTS.md](./LOCAL_TESTS.md).
 - [x] Console demo client: `scripts/headless-demo-chat.mjs` - see [DEMO_CLIENT.md](./DEMO_CLIENT.md). Characters, chats, streaming and non-streaming generation, /reload /chats /chars commands.
+- Local docs index: [README.md](./README.md)
 
 ## Security / CSRF / Auth
 

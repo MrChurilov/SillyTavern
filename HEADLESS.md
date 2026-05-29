@@ -8,6 +8,7 @@ Related design docs:
 - [docs/headless/FLOW_TRACE.md](docs/headless/FLOW_TRACE.md)
 - [docs/headless/STORAGE_TRACE.md](docs/headless/STORAGE_TRACE.md)
 - [docs/headless/TODO.md](docs/headless/TODO.md)
+- For a local documentation index, see [docs/headless/README.md](docs/headless/README.md).
 
 ## Authentication
 
