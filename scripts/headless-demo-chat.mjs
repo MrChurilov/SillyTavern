@@ -20,6 +20,14 @@ function wantsHelp(argv) {
     return argv.includes('--help') || argv.includes('-h');
 }
 
+/**
+ * @param {string[]} argv
+ * @returns {boolean}
+ */
+function wantsListOnly(argv) {
+    return argv.includes('--list-only');
+}
+
 function printCliUsage() {
     console.log('headless-demo-chat - interactive console client for the headless API');
     console.log('');
@@ -32,6 +40,7 @@ function printCliUsage() {
     console.log('  --top-p <n>');
     console.log('  --no-stream');
     console.log('  --stream-debug');
+    console.log('  --list-only');
     console.log('  --help, -h');
     console.log('');
     console.log('Chat commands:');
@@ -280,6 +289,15 @@ async function apiPost(baseUrl, path, payload) {
  * @param {boolean} stream
  */
 async function printStartupStatus(baseUrl, stream) {
+    await printHeadlessAndProviderStatus(baseUrl);
+    console.log(`Generation: ${stream ? 'streaming' : 'non-streaming'}`);
+    console.log('');
+}
+
+/**
+ * @param {string} baseUrl
+ */
+async function printHeadlessAndProviderStatus(baseUrl) {
     const health = await apiGet(baseUrl, '/api/headless/health');
     const providerStatus = await apiGet(baseUrl, '/api/headless/provider/status');
 
@@ -301,8 +319,47 @@ async function printStartupStatus(baseUrl, stream) {
         }
     }
 
-    console.log(`Generation: ${stream ? 'streaming' : 'non-streaming'}`);
     console.log('');
+}
+
+/**
+ * @param {string} baseUrl
+ */
+async function runListOnly(baseUrl) {
+    await printHeadlessAndProviderStatus(baseUrl);
+
+    const data = await apiGet(baseUrl, '/api/headless/characters');
+    const characters = Array.isArray(data.characters) ? data.characters : [];
+
+    if (characters.length === 0) {
+        console.log('No characters found.');
+        return;
+    }
+
+    console.log('Characters:');
+    for (let i = 0; i < characters.length; i++) {
+        const c = characters[i];
+        const name = c.name || '(unnamed)';
+        const id = c.id || c.avatar || '';
+        console.log(`${i + 1}) ${name} [${id}]`);
+
+        if (!id) {
+            console.log('   warning: character has no id; skipping chats');
+            continue;
+        }
+
+        const encodedId = encodePathSegment(id);
+        try {
+            const chatData = await apiGet(baseUrl, `/api/headless/characters/${encodedId}/chats`);
+            const chats = Array.isArray(chatData.chats) ? chatData.chats : [];
+            const titles = chats.slice(0, 3).map((chat) => chat.title ?? '(untitled)');
+            const titleSuffix = titles.length > 0 ? `: ${titles.join('; ')}` : '';
+            console.log(`   chats: ${chats.length}${titleSuffix}`);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.log(`   warning: could not list chats for ${name}: ${msg}`);
+        }
+    }
 }
 
 /**
@@ -714,6 +771,11 @@ async function main() {
     }
 
     const args = parseArgs(process.argv);
+
+    if (wantsListOnly(process.argv)) {
+        await runListOnly(args.baseUrl);
+        return;
+    }
 
     const rl = readline.createInterface({ input, output });
 
