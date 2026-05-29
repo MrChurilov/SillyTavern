@@ -57,6 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1
 | `-ChatTitle` | `Smoke test` | Title for the new chat |
 | `-Message` | `Smoke test message.` | User message appended in step 6 |
 | `-MaxTokens` | `64` | `settings.max_tokens` for generation steps |
+| `-SkipLlm` | off | Skip dry-run, persistent, and streaming generation |
 | `-SkipPersistent` | off | Skip `POST .../generate` |
 | `-SkipStream` | off | Skip `POST .../generate-stream` |
 
@@ -68,7 +69,13 @@ Pick a specific character:
 powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1 -CharacterId "Seraphina.png"
 ```
 
-Skip LLM calls (storage + debug-prompt only):
+Skip all LLM calls (storage + debug-prompt only):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1 -SkipLlm
+```
+
+Skip only persistent and streaming generation (dry-run still runs):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1 -SkipPersistent -SkipStream
@@ -89,9 +96,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\headless-smoke-test.ps1 -Base
 5. `POST .../chats` - creates chat, prints `chat.id`
 6. `POST .../messages` - appends user message
 7. `POST .../debug-prompt` - `hasUnsavedLatestMessage: true`
-8. `POST .../generate-dry-run` - reply preview (chat unchanged)
-9. `POST .../generate` - unless `-SkipPersistent`; `debug.saved: true`
-10. `POST .../generate-stream` - unless `-SkipStream`; uses `curl.exe -N`; expects `event: meta`, `event: token`, `event: done`
+8. `POST .../generate-dry-run` - unless `-SkipLlm`; reply preview (chat unchanged)
+9. `POST .../generate` - unless `-SkipPersistent` or `-SkipLlm`; `debug.saved: true`
+10. `POST .../generate-stream` - unless `-SkipStream` or `-SkipLlm`; uses `curl.exe -N`; expects `event: meta`, `event: token`, `event: done`
 11. `GET /api/headless/chats/:chatId` - final message count
 
 Output uses concise **PASS/FAIL** lines. API keys are never printed.

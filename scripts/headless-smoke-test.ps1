@@ -14,6 +14,7 @@ param(
     [string]$ChatTitle = 'Smoke test',
     [string]$Message = 'Smoke test message.',
     [int]$MaxTokens = 64,
+    [switch]$SkipLlm,
     [switch]$SkipPersistent,
     [switch]$SkipStream
 )
@@ -239,22 +240,27 @@ Write-Host "prompt message count: $promptCount"
 Write-Pass 'debug-prompt'
 
 # 8. Dry-run generate
-Write-Step 'POST /api/headless/chats/:chatId/generate-dry-run'
-$dryRun = Invoke-HeadlessPost "/api/headless/chats/$encodedChatId/generate-dry-run" @{
-    message = 'Dry-run question.'
-    settings = @{
-        max_tokens = $MaxTokens
+if (-not $SkipLlm) {
+    Write-Step 'POST /api/headless/chats/:chatId/generate-dry-run'
+    $dryRun = Invoke-HeadlessPost "/api/headless/chats/$encodedChatId/generate-dry-run" @{
+        message = 'Dry-run question.'
+        settings = @{
+            max_tokens = $MaxTokens
+        }
     }
+    Assert-Ok $dryRun 'generate-dry-run'
+    if (-not $dryRun.reply -or -not $dryRun.reply.content) {
+        Write-Fail 'generate-dry-run missing reply.content'
+    }
+    Write-Host "dry-run preview: $(Get-Preview $dryRun.reply.content)"
+    Write-Pass 'generate-dry-run'
 }
-Assert-Ok $dryRun 'generate-dry-run'
-if (-not $dryRun.reply -or -not $dryRun.reply.content) {
-    Write-Fail 'generate-dry-run missing reply.content'
+else {
+    Write-Host 'SKIP: generate-dry-run (-SkipLlm)' -ForegroundColor DarkYellow
 }
-Write-Host "dry-run preview: $(Get-Preview $dryRun.reply.content)"
-Write-Pass 'generate-dry-run'
 
 # 9. Persistent generate
-if (-not $SkipPersistent) {
+if (-not $SkipPersistent -and -not $SkipLlm) {
     Write-Step 'POST /api/headless/chats/:chatId/generate'
     $generate = Invoke-HeadlessPost "/api/headless/chats/$encodedChatId/generate" @{
         message = 'Persistent generation question.'
@@ -273,12 +279,15 @@ if (-not $SkipPersistent) {
     Write-Host "assistant preview: $(Get-Preview $assistantContent)"
     Write-Pass 'generate'
 }
+elseif ($SkipLlm) {
+    Write-Host 'SKIP: persistent generate (-SkipLlm)' -ForegroundColor DarkYellow
+}
 else {
-    Write-Host "SKIP: persistent generate (-SkipPersistent)" -ForegroundColor DarkYellow
+    Write-Host 'SKIP: persistent generate (-SkipPersistent)' -ForegroundColor DarkYellow
 }
 
 # 10. Streaming generate
-if (-not $SkipStream) {
+if (-not $SkipStream -and -not $SkipLlm) {
     Write-Step 'POST /api/headless/chats/:chatId/generate-stream'
     $sseText = Invoke-HeadlessGenerateStream -ChatId $chatId -Body @{
         message = 'Streaming generation question.'
@@ -294,8 +303,11 @@ if (-not $SkipStream) {
     Write-Host 'generate-stream SSE: meta, token, and done events received'
     Write-Pass 'generate-stream'
 }
+elseif ($SkipLlm) {
+    Write-Host 'SKIP: streaming generate (-SkipLlm)' -ForegroundColor DarkYellow
+}
 else {
-    Write-Host "SKIP: streaming generate (-SkipStream)" -ForegroundColor DarkYellow
+    Write-Host 'SKIP: streaming generate (-SkipStream)' -ForegroundColor DarkYellow
 }
 
 # 11. Final chat load
