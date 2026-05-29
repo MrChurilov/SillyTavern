@@ -14,6 +14,36 @@ const DEFAULT_TOP_P = 0.9;
 
 /**
  * @param {string[]} argv
+ * @returns {boolean}
+ */
+function wantsHelp(argv) {
+    return argv.includes('--help') || argv.includes('-h');
+}
+
+function printCliUsage() {
+    console.log('headless-demo-chat - interactive console client for the headless API');
+    console.log('');
+    console.log('Usage: node scripts/headless-demo-chat.mjs [options]');
+    console.log('');
+    console.log('Options:');
+    console.log('  --base-url <url>');
+    console.log('  --max-tokens <n>');
+    console.log('  --temperature <n>');
+    console.log('  --top-p <n>');
+    console.log('  --no-stream');
+    console.log('  --stream-debug');
+    console.log('  --help, -h');
+    console.log('');
+    console.log('Chat commands:');
+    console.log('  /help');
+    console.log('  /exit');
+    console.log('  /reload');
+    console.log('  /chats');
+    console.log('  /chars');
+}
+
+/**
+ * @param {string[]} argv
  * @returns {{
  *   baseUrl: string,
  *   maxTokens: number,
@@ -678,6 +708,11 @@ async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
 }
 
 async function main() {
+    if (wantsHelp(process.argv)) {
+        printCliUsage();
+        return;
+    }
+
     const args = parseArgs(process.argv);
 
     const rl = readline.createInterface({ input, output });
