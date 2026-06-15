@@ -7,7 +7,9 @@ import sanitize from 'sanitize-filename';
 import _ from 'lodash';
 
 import {
+    ChatNotFoundError,
     ChatStorageUnavailableError,
+    ChatValidationError,
 } from '../chat-storage-errors.js';
 import {
     getConfigValue,
@@ -223,6 +225,31 @@ export async function getChatInfo(pathToFile, additionalData = {}, withMetadata 
 
     console.warn('Found an invalid or corrupted chat file:', pathToFile);
     return {};
+}
+
+/**
+ * Read and parse only the JSONL header line (line 0).
+ *
+ * @param {string} filePath
+ * @returns {Promise<object>}
+ */
+export async function readChatJsonlHeader(filePath) {
+    const firstLine = await runFs(
+        () => readFirstLine(filePath),
+        `Cannot read chat header for "${filePath}"`,
+        { notFoundMessage: `Chat not found: ${path.basename(filePath, '.jsonl')}` },
+    );
+
+    if (!firstLine.trim()) {
+        throw new ChatValidationError(`Chat header is missing or empty: ${path.basename(filePath)}`);
+    }
+
+    const parsed = tryParse(firstLine);
+    if (!parsed || typeof parsed !== 'object') {
+        throw new ChatValidationError(`Chat header is malformed: ${path.basename(filePath)}`);
+    }
+
+    return parsed;
 }
 
 /**

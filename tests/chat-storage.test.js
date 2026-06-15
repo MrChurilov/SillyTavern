@@ -347,6 +347,61 @@ describe('JsonlChatStore', () => {
         expect(loaded.messages.map(message => message.mes)).toEqual(['first', 'second']);
     });
 
+    test('getChatHeader reads only the first JSONL line', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const ref = createCharacterChatRef('test-user', 'TestChar', 'header-only');
+
+        fs.mkdirSync(path.join(directories.chats, 'TestChar'), { recursive: true });
+
+        const header = {
+            chat_metadata: { integrity: 'header-read' },
+            user_name: 'Alice',
+            character_name: 'unused',
+        };
+        const filePath = path.join(directories.chats, 'TestChar', 'header-only.jsonl');
+        fs.writeFileSync(filePath, `${JSON.stringify(header)}\n${JSON.stringify({ mes: 'hidden', is_user: true })}\n`);
+
+        const readSpy = jest.spyOn(fs.promises, 'readFile');
+        const loadedHeader = await store.getChatHeader(ref);
+        expect(loadedHeader.user_name).toBe('Alice');
+        expect(readSpy).not.toHaveBeenCalled();
+        readSpy.mockRestore();
+    });
+
+    test('createChat writes initialMessages atomically in one file', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const ref = createCharacterChatRef('test-user', 'TestChar', 'create-initial');
+
+        fs.mkdirSync(path.join(directories.chats, 'TestChar'), { recursive: true });
+
+        const header = {
+            chat_metadata: { integrity: 'create-initial' },
+            user_name: 'unused',
+            character_name: 'unused',
+        };
+        const firstMessage = {
+            name: 'Char',
+            is_user: false,
+            mes: 'Greetings.',
+            send_date: '2026-01-01T00:00:00.000Z',
+        };
+
+        const snapshot = await store.createChat(ref, header, {
+            force: true,
+            initialMessages: [firstMessage],
+        });
+
+        expect(snapshot.messages).toEqual([firstMessage]);
+        const loaded = await store.getChat(ref);
+        expect(loaded.messages.map(message => message.mes)).toEqual(['Greetings.']);
+
+        const filePath = path.join(directories.chats, 'TestChar', 'create-initial.jsonl');
+        const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/).filter(Boolean);
+        expect(lines).toHaveLength(2);
+    });
+
     test('rejects path traversal in chat identifiers', async () => {
         const directories = makeTestDirectories(tmpDir);
         const store = new JsonlChatStore({ getDirectories: () => directories });
@@ -559,6 +614,21 @@ describe('getChatInfo', () => {
         const filePath = path.join(tmpDir, 'missing.jsonl');
 
         await expect(getChatInfo(filePath)).rejects.toBeInstanceOf(ChatNotFoundError);
+    });
+
+    test('readChatJsonlHeader throws ChatNotFoundError for a missing file', async () => {
+        const { readChatJsonlHeader } = await import('../src/chat-storage/providers/jsonl-persistence.js');
+        const filePath = path.join(tmpDir, 'missing-header.jsonl');
+
+        await expect(readChatJsonlHeader(filePath)).rejects.toBeInstanceOf(ChatNotFoundError);
+    });
+
+    test('readChatJsonlHeader throws ChatValidationError for malformed header', async () => {
+        const { readChatJsonlHeader } = await import('../src/chat-storage/providers/jsonl-persistence.js');
+        const filePath = path.join(tmpDir, 'bad-header.jsonl');
+        fs.writeFileSync(filePath, 'not-json\n');
+
+        await expect(readChatJsonlHeader(filePath)).rejects.toBeInstanceOf(ChatValidationError);
     });
 
     test('throws ChatStorageUnavailableError for stream read failures', async () => {

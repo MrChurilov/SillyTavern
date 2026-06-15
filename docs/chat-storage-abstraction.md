@@ -87,6 +87,22 @@ chatStorage:
 |-------|-----------|
 | `POST /api/chats/group/get` | `getChat()` |
 | `POST /api/chats/group/save` | `saveSnapshot()` |
+| `GET /api/headless/characters/:characterId/chats` | `listChats()` |
+| `POST /api/headless/characters/:characterId/chats` | `createChat(initialMessages)` |
+| `GET /api/headless/chats/:chatId` | `getChat()` |
+| `POST /api/headless/chats/:chatId/messages` | `appendMessages()` |
+| `POST /api/headless/chats/:chatId/generate` | `appendMessages()` (user + assistant) |
+| `POST /api/headless/chats/:chatId/generate-stream` | `appendMessages()` (user + assistant) |
+| `POST /api/headless/chats/:chatId/debug-prompt` | `getChat()` (read-only) |
+| `POST /api/headless/chats/:chatId/generate-dry-run` | `getChat()` (read-only) |
+
+### Headless orchestration
+
+Headless chat persistence now routes all read/write operations through `getChatStore()`. External `chatId` encoding is unchanged; decoded IDs are mapped to logical `ChatRef` values (`handle`, character `scopeId`, chat basename).
+
+**Process-local locks** in `src/endpoints/headless/locks.js` remain in the orchestration layer to serialize per-chat operations within one Node.js process. They are not distributed locks and do not make JSONL safe for horizontal scaling across replicas.
+
+**JSONL remains the active provider.** Switching to PostgreSQL later requires only a new `ChatStore` implementation and an explicit migration; headless HTTP routes do not need to change.
 
 ### Not yet migrated (direct filesystem / legacy helpers)
 
@@ -110,7 +126,6 @@ chatStorage:
 
 | Location | Mechanism |
 |----------|-----------|
-| `src/endpoints/headless/chats.js` | `trySaveChat` (via `saveHeadlessChatLines`) |
 | `src/endpoints/characters.js` | `POST /api/characters/chats` → `getChatInfo` |
 | `src/endpoints/backups.js` | backup browser → `getChatInfo` |
 | `src/endpoints/data-maid.js` | directory scans for loose `.jsonl` files |
@@ -121,6 +136,7 @@ Legacy helpers `trySaveChat`, `getChatData`, and `getChatInfo` remain exported f
 
 ```bash
 npm run test:unit --prefix tests -- chat-storage.test.js --runInBand
+npm run test:unit --prefix tests -- headless-chat-storage.test.js --runInBand
 ```
 
 ## Related documents

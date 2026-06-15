@@ -43,6 +43,7 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  * @typedef {object} ChatWriteOptions
  * @property {boolean} [force] Skip SillyTavern integrity check when supported (`chat_metadata.integrity`).
  * @property {string} [idempotencyKey] Client-supplied idempotency token.
+ * @property {object[]} [initialMessages] Messages written atomically with the header on `createChat`.
  */
 
 /**
@@ -135,6 +136,14 @@ export class ChatStore {
      */
     async getChat(_ref, _options = {}) {
         throw new ChatStorageUnavailableError(`${this.name} does not implement getChat`);
+    }
+
+    /**
+     * @param {ChatRef} _ref
+     * @returns {Promise<object>} Persisted logical chat header.
+     */
+    async getChatHeader(_ref) {
+        throw new ChatStorageUnavailableError(`${this.name} does not implement getChatHeader`);
     }
 
     /**

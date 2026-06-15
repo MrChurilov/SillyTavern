@@ -40,6 +40,15 @@ export function getChatStore() {
     return activeStore;
 }
 
+/**
+ * Replace the active store (unit tests only).
+ *
+ * @param {import('./chat-store.js').ChatStore | null} store
+ */
+export function _setActiveChatStoreForTests(store) {
+    activeStore = store;
+}
+
 export { ChatStore } from './chat-store.js';
 export { ChatStoreRegistry } from './chat-store-registry.js';
 export { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';

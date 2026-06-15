@@ -20,6 +20,7 @@ import {
     legacyArrayToParts,
     partsToLegacyArray,
     readChatJsonl,
+    readChatJsonlHeader,
     trySaveChat,
 } from './jsonl-persistence.js';
 
@@ -98,6 +99,11 @@ export class JsonlChatStore extends ChatStore {
             }
         }
 
+        const initialMessages = options.initialMessages ?? [];
+        if (!Array.isArray(initialMessages)) {
+            throw new ChatValidationError('initialMessages must be an array');
+        }
+
         const chatHeader = {
             chat_metadata: header.chat_metadata ?? {},
             user_name: header.user_name ?? 'unused',
@@ -109,8 +115,22 @@ export class JsonlChatStore extends ChatStore {
             () => fs.mkdirSync(path.dirname(filePath), { recursive: true }),
             `Cannot create chat directory for "${ref.chatId}"`,
         );
-        await this.#saveLegacyArray(ref, [chatHeader], backupName, directories, options);
-        return this.#snapshotFromParts(chatHeader, []);
+        await this.#saveLegacyArray(
+            ref,
+            [chatHeader, ...initialMessages],
+            backupName,
+            directories,
+            options,
+        );
+        return this.#snapshotFromParts(chatHeader, initialMessages);
+    }
+
+    /**
+     * @param {import('../chat-store.js').ChatRef} ref
+     */
+    async getChatHeader(ref) {
+        const { filePath } = await this.#resolvePaths(ref);
+        return readChatJsonlHeader(filePath);
     }
 
     /**

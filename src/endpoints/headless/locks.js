@@ -1,3 +1,11 @@
+/**
+ * In-process per-chat write locks for headless orchestration.
+ *
+ * These serialize read-modify-write operations within a single Node.js process only.
+ * They do not coordinate across multiple processes, containers, or replicas sharing
+ * the same storage backend. Distributed locking is out of scope while JSONL is active.
+ */
+
 /** @type {Map<string, Promise<void>>} */
 const lockTails = new Map();
 

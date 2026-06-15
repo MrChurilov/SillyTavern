@@ -23,8 +23,27 @@ import {
 } from './generation.js';
 import { buildSimpleHeadlessPrompt } from './prompt.js';
 import { setupSseHeaders, writeSseEvent } from './sse.js';
+import {
+    headlessStorageHttpStatus,
+    logHeadlessStorageError,
+} from './storage-errors.js';
 
 export const router = express.Router();
+
+/**
+ * @param {import('express').Response} res
+ * @param {string} route
+ * @param {unknown} err
+ * @param {{ chatId?: string, characterId?: string, defaultMessage: string }} context
+ * @returns {import('express').Response | void}
+ */
+function respondHeadlessStorageFailure(res, route, err, context) {
+    logHeadlessStorageError(route, err, context);
+    return res.status(headlessStorageHttpStatus(err)).json({
+        ok: false,
+        error: context.defaultMessage,
+    });
+}
 
 router.get('/health', (req, res) => {
     res.json({ ok: true, mode: 'headless' });
@@ -114,7 +133,7 @@ router.post('/chats/:chatId/generate-stream', async (req, res) => {
 
                 chatForPrompt = appendResult.chat;
             } else {
-                const chatResult = await loadHeadlessChat(req.user.directories, chatId);
+                const chatResult = await loadHeadlessChat(req.user.directories, chatId, { handle });
                 if (chatResult === 'invalid_chat_id') {
                     return res.status(400).json({
                         ok: false,
@@ -205,13 +224,13 @@ router.post('/chats/:chatId/generate-stream', async (req, res) => {
             res.end();
         });
     } catch (err) {
-        console.error(err);
         if (!sseStarted) {
-            return res.status(500).json({
-                ok: false,
-                error: 'Generation failed',
+            return respondHeadlessStorageFailure(res, 'POST /chats/:chatId/generate-stream', err, {
+                chatId: req.params.chatId,
+                defaultMessage: 'Generation failed',
             });
         }
+        console.error('POST /chats/:chatId/generate-stream', req.params.chatId, err);
         endSseError('Generation failed');
     }
 });
@@ -279,7 +298,7 @@ router.post('/chats/:chatId/generate', async (req, res) => {
                 userMessage = appendResult.message;
                 chatForPrompt = appendResult.chat;
             } else {
-                const chatResult = await loadHeadlessChat(req.user.directories, chatId);
+                const chatResult = await loadHeadlessChat(req.user.directories, chatId, { handle });
                 if (chatResult === 'invalid_chat_id') {
                     return res.status(400).json({
                         ok: false,
@@ -364,10 +383,9 @@ router.post('/chats/:chatId/generate', async (req, res) => {
             });
         });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Generation failed',
+        respondHeadlessStorageFailure(res, 'POST /chats/:chatId/generate', err, {
+            chatId: req.params.chatId,
+            defaultMessage: 'Generation failed',
         });
     }
 });
@@ -384,7 +402,8 @@ router.post('/chats/:chatId/generate-dry-run', async (req, res) => {
 
         const settings = normalizeGenerationSettings(req.body?.settings);
 
-        const chatResult = await loadHeadlessChat(req.user.directories, req.params.chatId);
+        const handle = req.user?.profile?.handle ?? DEFAULT_USER.handle;
+        const chatResult = await loadHeadlessChat(req.user.directories, req.params.chatId, { handle });
         if (chatResult === 'invalid_chat_id') {
             return res.status(400).json({
                 ok: false,
@@ -458,17 +477,17 @@ router.post('/chats/:chatId/generate-dry-run', async (req, res) => {
             },
         });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Generation failed',
+        respondHeadlessStorageFailure(res, 'POST /chats/:chatId/generate-dry-run', err, {
+            chatId: req.params.chatId,
+            defaultMessage: 'Generation failed',
         });
     }
 });
 
 router.post('/chats/:chatId/debug-prompt', async (req, res) => {
     try {
-        const chatResult = await loadHeadlessChat(req.user.directories, req.params.chatId);
+        const handle = req.user?.profile?.handle ?? DEFAULT_USER.handle;
+        const chatResult = await loadHeadlessChat(req.user.directories, req.params.chatId, { handle });
         if (chatResult === 'invalid_chat_id') {
             return res.status(400).json({
                 ok: false,
@@ -510,10 +529,9 @@ router.post('/chats/:chatId/debug-prompt', async (req, res) => {
 
         res.json({ ok: true, ...built });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Failed to build prompt',
+        respondHeadlessStorageFailure(res, 'POST /chats/:chatId/debug-prompt', err, {
+            chatId: req.params.chatId,
+            defaultMessage: 'Failed to build prompt',
         });
     }
 });
@@ -553,17 +571,17 @@ router.post('/chats/:chatId/messages', async (req, res) => {
 
         res.json({ ok: true, message: result.message, chat: result.chat });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Failed to append message',
+        respondHeadlessStorageFailure(res, 'POST /chats/:chatId/messages', err, {
+            chatId: req.params.chatId,
+            defaultMessage: 'Failed to append message',
         });
     }
 });
 
 router.get('/chats/:chatId', async (req, res) => {
     try {
-        const result = await loadHeadlessChat(req.user.directories, req.params.chatId);
+        const handle = req.user?.profile?.handle ?? DEFAULT_USER.handle;
+        const result = await loadHeadlessChat(req.user.directories, req.params.chatId, { handle });
         if (result === 'invalid_chat_id') {
             return res.status(400).json({
                 ok: false,
@@ -585,10 +603,9 @@ router.get('/chats/:chatId', async (req, res) => {
 
         res.json({ ok: true, ...result });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Failed to load chat',
+        respondHeadlessStorageFailure(res, 'GET /chats/:chatId', err, {
+            chatId: req.params.chatId,
+            defaultMessage: 'Failed to load chat',
         });
     }
 });
@@ -630,10 +647,9 @@ router.post('/characters/:characterId/chats', async (req, res) => {
 
         res.status(201).json({ ok: true, ...result });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Failed to create chat',
+        respondHeadlessStorageFailure(res, 'POST /characters/:characterId/chats', err, {
+            characterId: req.params.characterId,
+            defaultMessage: 'Failed to create chat',
         });
     }
 });
@@ -648,7 +664,8 @@ router.get('/characters/:characterId/chats', async (req, res) => {
             });
         }
 
-        const result = await listHeadlessCharacterChats(req.user.directories, safeId);
+        const handle = req.user?.profile?.handle ?? DEFAULT_USER.handle;
+        const result = await listHeadlessCharacterChats(req.user.directories, safeId, { handle });
         if (result === 'not_found') {
             return res.status(404).json({
                 ok: false,
@@ -658,10 +675,9 @@ router.get('/characters/:characterId/chats', async (req, res) => {
 
         res.json({ ok: true, ...result });
     } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            ok: false,
-            error: 'Failed to list chats',
+        respondHeadlessStorageFailure(res, 'GET /characters/:characterId/chats', err, {
+            characterId: req.params.characterId,
+            defaultMessage: 'Failed to list chats',
         });
     }
 });
