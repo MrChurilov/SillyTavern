@@ -29,8 +29,8 @@ Set-Location -LiteralPath $repoRoot
 $env:HEADLESS_PROVIDER_TYPE = $ProviderType
 $env:HEADLESS_PROVIDER_BASE_URL = $ProviderBaseUrl
 $env:HEADLESS_PROVIDER_MODEL = $ProviderModel
-$env:HEADLESS_PROVIDER_API_KEY = $ProviderApiKey
-
+# Explicitly set API key to empty string (not printed) for local testing - never log it!
+$env:HEADLESS_PROVIDER_API_KEY = ''
 $hasApiKey = -not [string]::IsNullOrEmpty($ProviderApiKey)
 
 Write-Host 'Starting SillyTavern for local headless testing' -ForegroundColor Yellow
@@ -40,6 +40,9 @@ Write-Host "  model: $ProviderModel"
 Write-Host "  hasApiKey: $hasApiKey"
 Write-Host "  npm script: $NpmScript"
 Write-Host ''
+
+Write-Host 'WARNING: This is LOCAL-ONLY. Do not expose start:no-csrf server publicly.' -ForegroundColor Cyan
+
 Write-Host 'Press Ctrl+C to stop the server.' -ForegroundColor DarkGray
 
 npm run $NpmScript
