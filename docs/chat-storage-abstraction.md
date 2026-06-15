@@ -1,0 +1,129 @@
+# Chat Storage Abstraction
+
+Pluggable chat persistence for SillyTavern. **Exactly one storage provider is active at runtime.** There is no coordinator, mirror, read fallback, dual-write, or outbox layer.
+
+## Runtime model
+
+```text
+HTTP routes  →  getChatStore()  →  ChatStore (single instance)  →  configured driver
+```
+
+- **Default provider:** `jsonl` (filesystem JSONL under each user directory).
+- **Provider selection:** `chatStorage.driver` in config (legacy alias `chatStorage.primary` accepted during transition). Unknown drivers fail at startup in `initChatStorage()`.
+- **Route integration:** new and migrated routes should call `getChatStore()` rather than reading or writing chat files directly.
+
+Startup registers drivers in `ChatStoreRegistry` and selects one via `selectActiveChatStore()` (`src/chat-storage/index.js`, invoked from `src/server-main.js`).
+
+## JSONL driver (current)
+
+The JSONL provider preserves existing behavior:
+
+- **Paths:** `{handle}/chats/{character}/` and `{handle}/group chats/`
+- **Format:** line 0 metadata header, ordered message lines (`.jsonl`)
+- **Integrity:** `chat_metadata.integrity` slug checks; `force: true` skips the check
+- **Backups:** throttled copies under `{handle}/backups/`
+- **Import/export:** JSONL import and export remain the interchange format
+
+### JSONL limitations
+
+- **Full-file rewrite** on `saveSnapshot` and `appendMessages` (read-modify-write over the entire file)
+- **Synchronous blocking I/O** on writes
+- **Not intended for horizontal production scaling** across multiple Node processes sharing one directory
+
+`integrityToken` on `ChatSnapshot` maps to `chat_metadata.integrity`; `version` is always `null` on JSONL (no optimistic concurrency).
+
+## Future: PostgreSQL
+
+PostgreSQL will be added as another `ChatStore` implementation registered alongside JSONL. Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
+
+**Import/export compatibility with JSONL must remain available** after PostgreSQL is introduced so chats can be moved between backends and archived.
+
+Do not add database dependencies or placeholder drivers until implementation begins.
+
+## Configuration
+
+```yaml
+chatStorage:
+  driver: jsonl
+```
+
+Future:
+
+```yaml
+chatStorage:
+  driver: postgres
+  connectionString: ${DATABASE_URL}
+```
+
+## Error handling
+
+| Condition | Error |
+|-----------|-------|
+| Missing chat | `ChatNotFoundError` |
+| Invalid ref / path | `ChatValidationError` |
+| Integrity conflict | `ChatConflictError` |
+| Disk / I/O failure | `ChatStorageUnavailableError` |
+
+`POST /api/chats/group/get`: `ChatNotFoundError` → HTTP 200 with `[]`; all other errors are logged and return HTTP 500.
+
+## Key modules
+
+| Module | Role |
+|--------|------|
+| `src/chat-storage/chat-store.js` | `ChatStore` contract, `ChatRef`, `ChatSnapshot` |
+| `src/chat-storage/providers/jsonl-chat-store.js` | JSONL driver |
+| `src/chat-storage/providers/jsonl-persistence.js` | Serialize/parse, integrity, backups |
+| `src/chat-storage/providers/jsonl-fs-errors.js` | Filesystem error normalization |
+| `src/chat-storage/chat-store-registry.js` | Driver registration |
+| `src/chat-storage/chat-storage-config.js` | Config parsing |
+| `src/chat-storage/route-error-policy.js` | Group-chat HTTP error mapping |
+| `src/chat-storage/index.js` | `initChatStorage()`, `getChatStore()` |
+
+## Integration status
+
+### Migrated to `getChatStore()`
+
+| Route | Operation |
+|-------|-----------|
+| `POST /api/chats/group/get` | `getChat()` |
+| `POST /api/chats/group/save` | `saveSnapshot()` |
+
+### Not yet migrated (direct filesystem / legacy helpers)
+
+**`src/endpoints/chats.js`**
+
+| Route | Legacy mechanism |
+|-------|------------------|
+| `POST /api/chats/save` | `trySaveChat` |
+| `POST /api/chats/get` | `getChatData` |
+| `POST /api/chats/rename` | `fs.copyFileSync` / `fs.unlinkSync` |
+| `POST /api/chats/delete` | `tryDeleteFile` |
+| `POST /api/chats/export` | direct file read |
+| `POST /api/chats/import` | direct file write |
+| `POST /api/chats/search` | `getChatInfo` |
+| `POST /api/chats/recent` | `getChatInfo` |
+| `POST /api/chats/group/info` | `getChatInfo` |
+| `POST /api/chats/group/delete` | `tryDeleteFile` |
+| `POST /api/chats/group/import` | direct file write |
+
+**Other files**
+
+| Location | Mechanism |
+|----------|-----------|
+| `src/endpoints/headless/chats.js` | `trySaveChat` (via `saveHeadlessChatLines`) |
+| `src/endpoints/characters.js` | `POST /api/characters/chats` → `getChatInfo` |
+| `src/endpoints/backups.js` | backup browser → `getChatInfo` |
+| `src/endpoints/data-maid.js` | directory scans for loose `.jsonl` files |
+
+Legacy helpers `trySaveChat`, `getChatData`, and `getChatInfo` remain exported from `src/chat-storage/index.js` for gradual migration.
+
+## Tests
+
+```bash
+npm run test:unit --prefix tests -- chat-storage.test.js --runInBand
+```
+
+## Related documents
+
+- [`docs/chat-storage-audit.md`](./chat-storage-audit.md)
+- [`docs/headless/STORAGE_TRACE.md`](./headless/STORAGE_TRACE.md)
