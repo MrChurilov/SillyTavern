@@ -201,6 +201,57 @@ function snapshotToHeadlessChat(chatId, characterId, chatFile, snapshot) {
 }
 
 /**
+ * @param {import('../../chat-storage/chat-store.js').ChatPage | object[]} listed
+ * @returns {object[]}
+ */
+function extractPageItems(listed) {
+    if (Array.isArray(listed)) {
+        return listed;
+    }
+    return Array.isArray(listed?.items) ? listed.items : [];
+}
+
+/**
+ * Preserve legacy headless contract by collecting all pages.
+ *
+ * @param {import('../../chat-storage/chat-store.js').ChatStore} store
+ * @param {import('../../chat-storage/chat-store.js').ChatScopeRef} scopeRef
+ * @param {{ withMetadata?: boolean }} [options]
+ * @returns {Promise<object[]>}
+ */
+async function listAllChatsForHeadless(store, scopeRef, options = {}) {
+    const limit = 200;
+    const maxPages = 100;
+    const maxItems = 5000;
+    /** @type {object[]} */
+    const all = [];
+    /** @type {Set<string>} */
+    const seenCursors = new Set();
+    let cursor = undefined;
+
+    for (let page = 0; page < maxPages; page++) {
+        const listed = await store.listChats(scopeRef, { ...options, limit, cursor });
+        const items = extractPageItems(listed);
+        all.push(...items);
+        if (all.length > maxItems) {
+            throw new Error('Headless list exceeds safety limit');
+        }
+
+        const nextCursor = Array.isArray(listed) ? null : (listed?.nextCursor ?? null);
+        if (!nextCursor) {
+            return all;
+        }
+        if (seenCursors.has(nextCursor)) {
+            throw new Error('Detected repeated pagination cursor while listing headless chats');
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+    }
+
+    throw new Error('Headless list exceeded safety page limit');
+}
+
+/**
  * @param {import('../../users.js').UserDirectoryList} directories
  * @param {string} chatId External base64url chat id
  * @param {string} handle User handle for ChatStore
@@ -238,7 +289,7 @@ export async function listHeadlessCharacterChats(directories, characterId, { han
     const scopeRef = buildHeadlessCharacterScopeRef(handle, characterId);
     let listed;
     try {
-        listed = await getChatStore().listChats(scopeRef);
+        listed = await listAllChatsForHeadless(getChatStore(), scopeRef);
     } catch (error) {
         if (error instanceof ChatNotFoundError) {
             return { characterId, chats: [] };
@@ -484,8 +535,9 @@ function buildHeadlessUserMessage(userName, message) {
  * @returns {object} Normalized message without raw
  */
 function normalizeHeadlessMessageResponse(rawMessage) {
-    const { raw, ...message } = normalizeHeadlessMessage(rawMessage);
-    return message;
+    const normalized = normalizeHeadlessMessage(rawMessage);
+    delete normalized.raw;
+    return normalized;
 }
 
 /**
@@ -550,13 +602,17 @@ export async function appendHeadlessUserMessageUnlocked(directories, chatId, { m
 
     let snapshot;
     try {
-        snapshot = await getChatStore().appendMessages(context.chatRef, [rawUserMessage], { force: true });
+        snapshot = await getChatStore().appendMessages(context.chatRef, [rawUserMessage], {
+            force: true,
+            returnSnapshot: true,
+        });
     } catch (error) {
         return headlessStorageResultFromError(error);
     }
 
+    const snapshotResult = snapshot?.snapshot ?? snapshot;
     return {
-        chat: snapshotToHeadlessChat(chatId, context.characterId, context.chatFile, snapshot).chat,
+        chat: snapshotToHeadlessChat(chatId, context.characterId, context.chatFile, snapshotResult).chat,
         message: normalizeHeadlessMessageResponse(rawUserMessage),
     };
 }
@@ -596,13 +652,17 @@ export async function appendHeadlessAssistantMessageUnlocked(directories, chatId
 
     let snapshot;
     try {
-        snapshot = await getChatStore().appendMessages(context.chatRef, [rawAssistantMessage], { force: true });
+        snapshot = await getChatStore().appendMessages(context.chatRef, [rawAssistantMessage], {
+            force: true,
+            returnSnapshot: true,
+        });
     } catch (error) {
         return headlessStorageResultFromError(error);
     }
 
+    const snapshotResult = snapshot?.snapshot ?? snapshot;
     return {
-        chat: snapshotToHeadlessChat(chatId, context.characterId, context.chatFile, snapshot).chat,
+        chat: snapshotToHeadlessChat(chatId, context.characterId, context.chatFile, snapshotResult).chat,
         message: normalizeHeadlessMessageResponse(rawAssistantMessage),
     };
 }

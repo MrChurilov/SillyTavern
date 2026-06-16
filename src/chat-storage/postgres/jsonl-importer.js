@@ -141,6 +141,7 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
 
     const integrityToken = parsed.value.header?.chat_metadata?.integrity ?? null;
     const now = new Date();
+    const counters = deriveSessionCounters(parsed.value.messages);
 
     if (existing && replaceExisting) {
         await client.query('DELETE FROM chat_messages WHERE chat_id = $1', [existing.id]);
@@ -153,7 +154,10 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
                  source_key = $4,
                  source_checksum = $5,
                  scope_id = $6,
-                 updated_at = $7
+                 message_count = $7,
+                 next_sequence = $8,
+                 last_message_at = $9,
+                 updated_at = $10
              WHERE id = $1`,
             [
                 existing.id,
@@ -162,6 +166,9 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
                 sourceKey,
                 parsed.value.checksum,
                 discovered.scopeId,
+                counters.messageCount,
+                counters.nextSequence,
+                counters.lastMessageAt,
                 now,
             ],
         );
@@ -173,8 +180,8 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
     const insertResult = await client.query(
         `INSERT INTO chat_sessions (
             owner_handle, scope, scope_id, external_chat_id, metadata, integrity_token,
-            version, source_driver, source_key, source_checksum, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, 1, 'jsonl', $7, $8, $9, $9)
+            version, source_driver, source_key, source_checksum, message_count, next_sequence, last_message_at, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, 1, 'jsonl', $7, $8, $9, $10, $11, $12, $12)
          RETURNING id`,
         [
             discovered.handle,
@@ -185,6 +192,9 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
             integrityToken,
             sourceKey,
             parsed.value.checksum,
+            counters.messageCount,
+            counters.nextSequence,
+            counters.lastMessageAt,
             now,
         ],
     );
@@ -192,6 +202,28 @@ async function importChatTransaction(client, discovered, parsed, sourceKey, repl
     const chatId = insertResult.rows[0].id;
     await insertMessages(client, chatId, parsed.value.messages, now, testOptions);
     return 'imported';
+}
+
+/**
+ * @param {object[]} messages
+ * @returns {{ messageCount: number, nextSequence: number, lastMessageAt: Date | null }}
+ */
+function deriveSessionCounters(messages) {
+    const messageCount = messages.length;
+    const nextSequence = MESSAGE_SEQUENCE_START + messageCount;
+    let lastMessageAt = null;
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const candidate = messages[index]?.send_date ?? messages[index]?.sendDate;
+        if (!candidate) {
+            continue;
+        }
+        const parsed = new Date(candidate);
+        if (!Number.isNaN(parsed.getTime())) {
+            lastMessageAt = parsed;
+            break;
+        }
+    }
+    return { messageCount, nextSequence, lastMessageAt };
 }
 
 /**

@@ -32,11 +32,11 @@ The JSONL provider preserves existing behavior:
 
 `integrityToken` on `ChatSnapshot` maps to `chat_metadata.integrity`; `version` is always `null` on JSONL (no optimistic concurrency).
 
-## Future: PostgreSQL
+## PostgreSQL status
 
-PostgreSQL foundation (schema, migrations, JSONL import) is implemented under `src/chat-storage/postgres/`. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
+PostgreSQL foundation (schema, migrations, JSONL import) plus `PostgresChatStore` is implemented under `src/chat-storage/postgres/` and `src/chat-storage/providers/postgres-chat-store.js`. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
 
-The application still uses **`chatStorage.driver = jsonl`**. PostgreSQL is used only by migration/import commands and integration tests. A future step will add `PostgresChatStore` and allow selecting `postgres` as the active driver.
+The application still uses **`chatStorage.driver = jsonl`**. PostgreSQL is currently used by migration/import commands and tests, but runtime activation is deferred to prevent split storage while legacy standard routes still write JSONL directly.
 
 Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
 
@@ -51,7 +51,7 @@ Switching storage will happen through an **explicit JSONL-to-PostgreSQL migratio
 5. Review the generated report.
 6. Run apply import: `npm run chat-storage:import-jsonl -- --apply ...`
 7. Verify counts and checksums in PostgreSQL.
-8. Keep JSONL as the active provider until `PostgresChatStore` is implemented and tested.
+8. Keep JSONL as the active provider until remaining standard `/api/chats/*` routes are migrated to `ChatStore`.
 
 Do not delete JSONL after import.
 
@@ -154,6 +154,8 @@ Headless chat persistence now routes all read/write operations through `getChatS
 
 Legacy helpers `trySaveChat`, `getChatData`, and `getChatInfo` remain exported from `src/chat-storage/index.js` for gradual migration.
 
+PostgreSQL is intentionally not selected in normal runtime yet: remaining legacy standard routes must be migrated first.
+
 ## Tests
 
 ```bash
@@ -161,6 +163,7 @@ npm run test:unit --prefix tests -- chat-storage.test.js --runInBand
 npm run test:unit --prefix tests -- headless-chat-storage.test.js --runInBand
 npm run test:unit --prefix tests -- jsonl-postgres-import.test.js --runInBand
 TEST_DATABASE_URL=postgres://... npm run test:unit --prefix tests -- postgres-chat-storage.integration.test.js --runInBand
+npm run test:unit --prefix tests -- postgres-chat-store.test.js --runInBand
 ```
 
 ## Related documents

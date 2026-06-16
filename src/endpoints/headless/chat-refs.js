@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { createCharacterChatRef } from '../../chat-storage/chat-store.js';
+import { createCharacterChatRef, createChatScopeRef } from '../../chat-storage/chat-store.js';
 
 /**
  * @param {string} handle
@@ -23,5 +23,5 @@ export function buildHeadlessCharacterChatRef(handle, characterId, chatFile) {
  */
 export function buildHeadlessCharacterScopeRef(handle, characterId) {
     const scopeId = path.parse(characterId).name;
-    return createCharacterChatRef(handle, scopeId, '');
+    return createChatScopeRef(handle, 'character', scopeId);
 }

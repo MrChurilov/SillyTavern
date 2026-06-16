@@ -5,7 +5,7 @@ import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { describe, test, expect, beforeAll, beforeEach, afterEach } from '@jest/globals';
+import { describe, test, expect, beforeEach } from '@jest/globals';
 
 import {
     buildGroupChatIndex,
@@ -290,7 +290,7 @@ describe('dry-run import performs no database writes', () => {
                         return { rows: [{ table_name: 'chat_storage_migrations' }] };
                     }
                     if (text.includes('chat_storage_migrations') && text.includes('SELECT version')) {
-                        return { rows: [{ version: '001_create_chat_storage' }] };
+                        return { rows: [{ version: '002_add_postgres_chat_runtime_support' }] };
                     }
                     if (text.includes('FROM chat_sessions')) {
                         return { rows: [] };
@@ -342,7 +342,7 @@ describe('batch import behavior', () => {
                         return { rows: [{ table_name: 'chat_storage_migrations' }] };
                     }
                     if (text.includes('chat_storage_migrations') && text.includes('SELECT version')) {
-                        return { rows: [{ version: '001_create_chat_storage' }] };
+                        return { rows: [{ version: '002_add_postgres_chat_runtime_support' }] };
                     }
                     if (text.startsWith('SELECT id, source_checksum, version')) {
                         return { rows: [] };
@@ -406,7 +406,7 @@ describe('batch import behavior', () => {
                         return { rows: [{ table_name: 'chat_storage_migrations' }] };
                     }
                     if (text.includes('chat_storage_migrations') && text.includes('SELECT version')) {
-                        return { rows: [{ version: '001_create_chat_storage' }] };
+                        return { rows: [{ version: '002_add_postgres_chat_runtime_support' }] };
                     }
                     if (text.startsWith('SELECT id, source_checksum, version')) {
                         return { rows: [] };
@@ -470,7 +470,7 @@ describe('per-file read failure behavior', () => {
                         return { rows: [{ table_name: 'chat_storage_migrations' }] };
                     }
                     if (text.includes('chat_storage_migrations') && text.includes('SELECT version')) {
-                        return { rows: [{ version: '001_create_chat_storage' }] };
+                        return { rows: [{ version: '002_add_postgres_chat_runtime_support' }] };
                     }
                     if (text.startsWith('SELECT id, source_checksum, version')) {
                         return { rows: [] };
@@ -517,7 +517,7 @@ describe('per-file read failure behavior', () => {
                         return { rows: [{ table_name: 'chat_storage_migrations' }] };
                     }
                     if (text.includes('chat_storage_migrations') && text.includes('SELECT version')) {
-                        return { rows: [{ version: '001_create_chat_storage' }] };
+                        return { rows: [{ version: '002_add_postgres_chat_runtime_support' }] };
                     }
                     if (text.startsWith('SELECT id, source_checksum, version')) {
                         return { rows: [] };

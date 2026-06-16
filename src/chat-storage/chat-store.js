@@ -15,6 +15,15 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  */
 
 /**
+ * Logical scope reference for listing/searching chats.
+ *
+ * @typedef {object} ChatScopeRef
+ * @property {string} handle User / owner handle.
+ * @property {ChatScope} scope `character` or `group`.
+ * @property {string} scopeId Character folder basename or group id.
+ */
+
+/**
  * @typedef {object} ChatSnapshot
  * @property {object} header JSONL line 0 (`chat_metadata`, `user_name`, `character_name`).
  * @property {object[]} messages Ordered message objects (lines 1..n).
@@ -43,12 +52,16 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  * @typedef {object} ChatWriteOptions
  * @property {boolean} [force] Skip SillyTavern integrity check when supported (`chat_metadata.integrity`).
  * @property {string} [idempotencyKey] Client-supplied idempotency token.
+ * @property {string | number | null} [expectedVersion] Expected backend version for optimistic concurrency.
  * @property {object[]} [initialMessages] Messages written atomically with the header on `createChat`.
+ * @property {boolean} [returnSnapshot] When true, append returns a full snapshot.
  */
 
 /**
  * @typedef {object} ChatListOptions
  * @property {boolean} [withMetadata] Include header metadata in list entries.
+ * @property {number} [limit] Page size for pagination-capable providers.
+ * @property {string} [cursor] Opaque pagination cursor.
  */
 
 /**
@@ -56,6 +69,24 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  * @property {string} [query] Search query string.
  * @property {ChatScope} [scope] Limit search scope.
  * @property {string} [scopeId] Scope identifier (character folder or group id).
+ * @property {number} [limit] Page size for pagination-capable providers.
+ * @property {string} [cursor] Opaque pagination cursor.
+ */
+
+/**
+ * @typedef {object} ChatPage
+ * @property {object[]} items Page entries.
+ * @property {string | null} [nextCursor] Opaque cursor for the next page.
+ */
+
+/**
+ * @typedef {object} ChatAppendResult
+ * @property {string | number | null} [version]
+ * @property {number} [messageCount]
+ * @property {number} [nextSequence]
+ * @property {object[]} [appendedMessages]
+ * @property {boolean} [duplicate]
+ * @property {ChatSnapshot} [snapshot]
  */
 
 /**
@@ -71,6 +102,16 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  */
 export function createCharacterChatRef(handle, scopeId, chatId) {
     return { handle, scope: 'character', scopeId, chatId };
+}
+
+/**
+ * @param {string} handle
+ * @param {ChatScope} scope
+ * @param {string} scopeId
+ * @returns {ChatScopeRef}
+ */
+export function createChatScopeRef(handle, scope, scopeId) {
+    return { handle, scope, scopeId };
 }
 
 /**
@@ -160,14 +201,14 @@ export class ChatStore {
      * @param {ChatRef} _ref
      * @param {object[]} _messages
      * @param {ChatWriteOptions} [_options]
-     * @returns {Promise<ChatSnapshot>}
+     * @returns {Promise<ChatAppendResult | ChatSnapshot>}
      */
     async appendMessages(_ref, _messages, _options = {}) {
         throw new ChatStorageUnavailableError(`${this.name} does not implement appendMessages`);
     }
 
     /**
-     * @param {ChatRef} _ref
+     * @param {ChatScopeRef} _ref
      * @param {ChatListOptions} [_options]
      * @returns {Promise<object>}
      */
@@ -176,18 +217,18 @@ export class ChatStore {
     }
 
     /**
-     * @param {ChatRef} _ref
+     * @param {ChatScopeRef} _ref
      * @param {ChatListOptions} [_options]
-     * @returns {Promise<object[]>}
+     * @returns {Promise<ChatPage | object[]>}
      */
     async listChats(_ref, _options = {}) {
         throw new ChatStorageUnavailableError(`${this.name} does not implement listChats`);
     }
 
     /**
-     * @param {ChatRef} _ref
+     * @param {ChatScopeRef} _ref
      * @param {ChatSearchOptions} [_options]
-     * @returns {Promise<object[]>}
+     * @returns {Promise<ChatPage | object[]>}
      */
     async searchChats(_ref, _options = {}) {
         throw new ChatStorageUnavailableError(`${this.name} does not implement searchChats`);

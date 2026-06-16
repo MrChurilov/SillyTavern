@@ -178,6 +178,7 @@ export class JsonlChatStore extends ChatStore {
      */
     async appendMessages(ref, messages, options = {}) {
         this.#assertIdempotencyUnsupported(options);
+        this.#assertChatRef(ref);
 
         if (!Array.isArray(messages) || messages.length === 0) {
             throw new ChatValidationError('appendMessages requires a non-empty messages array');
@@ -192,7 +193,17 @@ export class JsonlChatStore extends ChatStore {
         const legacy = partsToLegacyArray({ header: nextHeader, messages: nextMessages });
 
         await this.#saveLegacyArray(ref, legacy, backupName, directories, options);
-        return this.#snapshotFromParts(nextHeader, nextMessages);
+        const snapshot = this.#snapshotFromParts(nextHeader, nextMessages);
+        if (options.returnSnapshot) {
+            return { snapshot, duplicate: false };
+        }
+        return {
+            version: null,
+            messageCount: nextMessages.length,
+            nextSequence: nextMessages.length,
+            appendedMessages: messages.map(message => structuredClone(message)),
+            duplicate: false,
+        };
     }
 
     /**
@@ -200,6 +211,7 @@ export class JsonlChatStore extends ChatStore {
      * @param {import('../chat-store.js').ChatListOptions & { matcher?: import('./jsonl-persistence.js').ChatMatchFunction }} [options]
      */
     async getChatInfo(ref, options = {}) {
+        this.#assertChatRef(ref);
         const { filePath } = await this.#resolvePaths(ref);
         return getChatInfo(filePath, {}, !!options.withMetadata, options.matcher ?? null);
     }
@@ -209,6 +221,7 @@ export class JsonlChatStore extends ChatStore {
      * @param {import('../chat-store.js').ChatListOptions} [options]
      */
     async listChats(ref, options = {}) {
+        this.#assertScopeRef(ref);
         if (ref.scope !== 'character') {
             throw new ChatValidationError('JSONL listChats is only supported for character scope');
         }
@@ -243,7 +256,7 @@ export class JsonlChatStore extends ChatStore {
             return info.file_name ? info : null;
         }));
 
-        return results.filter(Boolean);
+        return { items: results.filter(Boolean), nextCursor: null };
     }
 
     /**
@@ -251,6 +264,7 @@ export class JsonlChatStore extends ChatStore {
      * @param {import('../chat-store.js').ChatSearchOptions} [options]
      */
     async searchChats(ref, options = {}) {
+        this.#assertScopeRef(ref);
         const query = options.query?.trim() ?? '';
         const fragments = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
@@ -264,13 +278,14 @@ export class JsonlChatStore extends ChatStore {
         if (ref.scope === 'group') {
             const { filePath } = await this.#resolvePaths(ref);
             const info = await getChatInfo(filePath, {}, false, matcher);
-            return info.file_name ? [info] : [];
+            return { items: (info.file_name ? [info] : []), nextCursor: null };
         }
 
         const listed = await this.listChats(ref, {});
+        const listedItems = Array.isArray(listed) ? listed : listed.items;
         const results = [];
 
-        for (const entry of listed) {
+        for (const entry of listedItems) {
             const chatRef = { ...ref, chatId: entry.file_id };
             const info = await this.getChatInfo(chatRef, { matcher });
             const hasMatch = info.match || matcher?.([entry.file_id ?? '']);
@@ -279,7 +294,7 @@ export class JsonlChatStore extends ChatStore {
             }
         }
 
-        return results;
+        return { items: results, nextCursor: null };
     }
 
     /**
@@ -287,6 +302,7 @@ export class JsonlChatStore extends ChatStore {
      * @param {import('../chat-store.js').ChatRenameOptions} options
      */
     async renameChat(ref, options) {
+        this.#assertChatRef(ref);
         const { filePath } = await this.#resolvePaths(ref);
         const { filePath: newFilePath } = await this.#resolvePaths(ref, options.newChatId);
 
@@ -326,6 +342,7 @@ export class JsonlChatStore extends ChatStore {
      * @param {import('../chat-store.js').ChatRef} ref
      */
     async deleteChat(ref) {
+        this.#assertChatRef(ref);
         const { filePath } = await this.#resolvePaths(ref);
         await runFs(
             () => fs.promises.unlink(filePath),
@@ -404,6 +421,40 @@ export class JsonlChatStore extends ChatStore {
     #assertIdempotencyUnsupported(options) {
         if (options.idempotencyKey) {
             throw new ChatValidationError('JSONL provider does not support idempotencyKey');
+        }
+    }
+
+    /**
+     * @param {import('../chat-store.js').ChatRef} ref
+     */
+    #assertChatRef(ref) {
+        if (!ref || typeof ref !== 'object') {
+            throw new ChatValidationError('Chat reference is required');
+        }
+        if (!['character', 'group'].includes(ref.scope)) {
+            throw new ChatValidationError(`Unsupported chat scope: ${ref.scope}`);
+        }
+        for (const key of ['handle', 'scopeId', 'chatId']) {
+            if (typeof ref[key] !== 'string' || !ref[key].trim()) {
+                throw new ChatValidationError(`${key} is required`);
+            }
+        }
+    }
+
+    /**
+     * @param {import('../chat-store.js').ChatScopeRef} ref
+     */
+    #assertScopeRef(ref) {
+        if (!ref || typeof ref !== 'object') {
+            throw new ChatValidationError('Scope reference is required');
+        }
+        if (!['character', 'group'].includes(ref.scope)) {
+            throw new ChatValidationError(`Unsupported chat scope: ${ref.scope}`);
+        }
+        for (const key of ['handle', 'scopeId']) {
+            if (typeof ref[key] !== 'string' || !ref[key].trim()) {
+                throw new ChatValidationError(`${key} is required`);
+            }
         }
     }
 

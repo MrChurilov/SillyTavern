@@ -11,6 +11,7 @@ import { assertMigrationsApplied, runMigrations } from '../src/chat-storage/post
 import { buildGroupChatIndex, discoverCharacterChats, discoverGroupChats } from '../src/chat-storage/postgres/jsonl-discovery.js';
 import { parseChatJsonlForImport } from '../src/chat-storage/postgres/jsonl-import-core.js';
 import { importOneChatFile, runJsonlImport } from '../src/chat-storage/postgres/jsonl-importer.js';
+import { PostgresChatStore } from '../src/chat-storage/providers/postgres-chat-store.js';
 
 const { Pool } = pg;
 
@@ -102,7 +103,7 @@ describeIfDb('PostgreSQL chat storage integration', () => {
 
     test('migrations apply to an empty database', async () => {
         const before = await testPool.query(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'chat_%'",
+            'SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE \'chat_%\'',
             [schemaName],
         );
         expect(before.rows).toHaveLength(0);
@@ -379,9 +380,205 @@ describeIfDb('PostgreSQL chat storage integration', () => {
 
     test('database credentials are not printed in failures', async () => {
         const sanitized = sanitizePostgresErrorMessage(
-            new Error(`connection failed: postgres://user:secret@localhost:5432/testdb`),
+            new Error('connection failed: postgres://user:secret@localhost:5432/testdb'),
         );
         expect(sanitized).not.toContain('secret');
         expect(sanitized).toContain('[redacted');
+    });
+
+    test('runtime migration backfills counters for imported chats', async () => {
+        await runMigrations(testPool, { versions: ['001_create_chat_storage'] });
+        const [chatFile] = discoverCharacterChats(fixtureRoot, 'default-user')
+            .filter(entry => entry.externalChatId === 'synthetic-char-chat');
+        await importOneChatFile(testPool, chatFile, { replaceExisting: false });
+
+        await runMigrations(testPool, { versions: ['002_add_postgres_chat_runtime_support'] });
+        const session = await testPool.query(
+            `SELECT message_count, next_sequence
+             FROM chat_sessions
+             WHERE external_chat_id = 'synthetic-char-chat'`,
+        );
+        expect(Number(session.rows[0].message_count)).toBe(4);
+        expect(Number(session.rows[0].next_sequence)).toBe(4);
+    });
+
+    test('PostgresChatStore create/read/append/info/list/search/rename/delete flow', async () => {
+        await runMigrations(testPool);
+        const store = new PostgresChatStore({ pool: testPool });
+        const flowRef = { handle: 'default-user', scope: 'character', scopeId: 'SyntheticChar', chatId: 'flow-chat' };
+
+        const created = await store.createChat(flowRef, {
+            chat_metadata: { integrity: 'flow-1' },
+            user_name: 'unused',
+            character_name: 'unused',
+        }, {
+            initialMessages: [{ mes: 'hello', is_user: true, send_date: '2026-01-01T00:00:00.000Z' }],
+        });
+        expect(created.messages).toHaveLength(1);
+
+        const header = await store.getChatHeader(flowRef);
+        expect(header.chat_metadata.integrity).toBe('flow-1');
+
+        const appended = await store.appendMessages(flowRef, [
+            { mes: 'assistant one', is_user: false, send_date: '2026-01-01T00:00:01.000Z' },
+            { mes: 'assistant two', is_user: false, send_date: '2026-01-01T00:00:02.000Z' },
+        ], { expectedVersion: created.version });
+        expect(appended.appendedMessages).toHaveLength(2);
+        expect(appended.messageCount).toBe(3);
+
+        const info = await store.getChatInfo(flowRef);
+        expect(info.chat_items).toBe(3);
+        expect(info.mes).toBe('assistant two');
+
+        const listed = await store.listChats({ handle: flowRef.handle, scope: flowRef.scope, scopeId: flowRef.scopeId });
+        expect(listed.items.some(entry => entry.file_id === 'flow-chat')).toBe(true);
+
+        const searched = await store.searchChats({ handle: flowRef.handle, scope: flowRef.scope, scopeId: flowRef.scopeId }, { query: 'assistant' });
+        expect(searched.items.some(entry => entry.file_id === 'flow-chat')).toBe(true);
+
+        const renamed = await store.renameChat(flowRef, { newChatId: 'flow-chat-renamed', expectedVersion: appended.version });
+        expect(renamed.chatId).toBe('flow-chat-renamed');
+
+        const renamedRef = { ...flowRef, chatId: 'flow-chat-renamed' };
+        const loaded = await store.getChat(renamedRef);
+        expect(loaded.messages.map(message => message.mes)).toEqual(['hello', 'assistant one', 'assistant two']);
+
+        await store.deleteChat(renamedRef);
+        await expect(store.getChat(renamedRef)).rejects.toThrow('Chat not found');
+    });
+
+    test('PostgresChatStore append is operation-level idempotent', async () => {
+        await runMigrations(testPool);
+        const store = new PostgresChatStore({ pool: testPool });
+        const idemRef = { handle: 'default-user', scope: 'character', scopeId: 'SyntheticChar', chatId: 'idem-chat' };
+        await store.createChat(idemRef, { chat_metadata: {}, user_name: 'unused', character_name: 'unused' });
+
+        const first = await store.appendMessages(idemRef, [{ mes: 'once', is_user: true }], { idempotencyKey: 'k-1' });
+        const duplicate = await store.appendMessages(idemRef, [{ mes: 'once', is_user: true }], { idempotencyKey: 'k-1', expectedVersion: 1 });
+        expect(first.messageCount).toBe(1);
+        expect(duplicate.messageCount).toBe(1);
+        expect(duplicate.duplicate).toBe(true);
+
+        await expect(store.appendMessages(idemRef, [{ mes: 'DIFFERENT', is_user: true }], { idempotencyKey: 'k-1' }))
+            .rejects.toThrow('different payload');
+    });
+
+    test('PostgresChatStore concurrent appends maintain continuous sequence', async () => {
+        await runMigrations(testPool);
+        const store = new PostgresChatStore({ pool: testPool });
+        const concRef = { handle: 'default-user', scope: 'character', scopeId: 'SyntheticChar', chatId: 'concurrency-chat' };
+        await store.createChat(concRef, { chat_metadata: {}, user_name: 'unused', character_name: 'unused' });
+
+        await Promise.all([...Array(20)].map((_, index) => store.appendMessages(concRef, [{
+            mes: `m-${index}`,
+            is_user: index % 2 === 0,
+            send_date: new Date(Date.now() + index).toISOString(),
+        }])));
+
+        const rows = await testPool.query(
+            `SELECT sequence
+             FROM chat_messages m
+             JOIN chat_sessions s ON s.id = m.chat_id
+             WHERE s.external_chat_id = 'concurrency-chat'
+             ORDER BY sequence ASC`,
+        );
+        expect(rows.rows).toHaveLength(20);
+        expect(rows.rows.map(r => Number(r.sequence))).toEqual([...Array(20)].map((_, i) => i));
+    });
+
+    test('import after 002 sets counters and append continues sequence', async () => {
+        await runMigrations(testPool);
+        const [chatFile] = discoverCharacterChats(fixtureRoot, 'default-user')
+            .filter(entry => entry.externalChatId === 'synthetic-char-chat');
+        await importOneChatFile(testPool, chatFile, { replaceExisting: false });
+
+        const imported = await testPool.query(
+            `SELECT id, message_count, next_sequence, version
+             FROM chat_sessions
+             WHERE external_chat_id = 'synthetic-char-chat'`,
+        );
+        expect(Number(imported.rows[0].message_count)).toBe(4);
+        expect(Number(imported.rows[0].next_sequence)).toBe(4);
+
+        const store = new PostgresChatStore({ pool: testPool });
+        const importedRef = { handle: 'default-user', scope: 'character', scopeId: 'SyntheticChar', chatId: 'synthetic-char-chat' };
+        const appendResult = await store.appendMessages(importedRef, [{ mes: '[appended after import]', is_user: false }]);
+        expect(appendResult.nextSequence).toBe(5);
+
+        const sequences = await testPool.query(
+            'SELECT sequence FROM chat_messages WHERE chat_id = $1 ORDER BY sequence',
+            [imported.rows[0].id],
+        );
+        expect(sequences.rows.map(r => Number(r.sequence))).toEqual([0, 1, 2, 3, 4]);
+    });
+
+    test('replace import after 002 updates counters and keeps sequence continuity', async () => {
+        await runMigrations(testPool);
+        const [chatFile] = discoverCharacterChats(fixtureRoot, 'default-user')
+            .filter(entry => entry.externalChatId === 'synthetic-char-chat');
+        await importOneChatFile(testPool, chatFile, { replaceExisting: false });
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-pg-replace-002-'));
+        try {
+            const userDir = path.join(tmpDir, 'default-user/chats/SyntheticChar');
+            fs.mkdirSync(userDir, { recursive: true });
+            const modifiedPath = path.join(userDir, 'synthetic-char-chat.jsonl');
+            const content = fs.readFileSync(chatFile.absolutePath, 'utf8');
+            fs.writeFileSync(modifiedPath, `${content}{"name":"SyntheticUser","is_user":true,"mes":"[replacement line]"}\n`);
+            const report = await runJsonlImport({
+                mode: 'apply',
+                dataRoot: tmpDir,
+                handles: ['default-user'],
+                batchSize: 50,
+                replaceExisting: true,
+                pool: testPool,
+            });
+            expect(report.chatsReplaced).toBe(1);
+            const session = await testPool.query(
+                'SELECT message_count, next_sequence FROM chat_sessions WHERE external_chat_id = \'synthetic-char-chat\'',
+            );
+            expect(Number(session.rows[0].message_count)).toBe(5);
+            expect(Number(session.rows[0].next_sequence)).toBe(5);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('list/search cursor pagination returns all rows without skips or duplicates', async () => {
+        await runMigrations(testPool);
+        const store = new PostgresChatStore({ pool: testPool });
+        const scopeRef = { handle: 'default-user', scope: 'character', scopeId: 'SyntheticChar' };
+
+        for (const chatId of ['page-a', 'page-b', 'page-c', 'page-d', 'page-e']) {
+            await store.createChat({ ...scopeRef, chatId }, {
+                chat_metadata: {},
+                user_name: 'unused',
+                character_name: 'unused',
+            }, {
+                initialMessages: [{ mes: `content ${chatId}`, is_user: true }],
+            });
+        }
+
+        const allListed = [];
+        let listCursor = null;
+        do {
+            const page = await store.listChats(scopeRef, { limit: 2, cursor: listCursor ?? undefined });
+            allListed.push(...page.items.map(item => item.file_id));
+            listCursor = page.nextCursor;
+        } while (listCursor);
+        expect(allListed).toHaveLength(5);
+        expect(new Set(allListed).size).toBe(5);
+
+        const allSearched = [];
+        let searchCursor = null;
+        do {
+            const page = await store.searchChats(scopeRef, { query: 'content', limit: 2, cursor: searchCursor ?? undefined });
+            allSearched.push(...page.items.map(item => item.file_id));
+            searchCursor = page.nextCursor;
+        } while (searchCursor);
+        expect(allSearched).toHaveLength(5);
+        expect(new Set(allSearched).size).toBe(5);
+
+        await expect(store.listChats(scopeRef, { cursor: 'invalid-cursor' })).rejects.toThrow('Invalid pagination cursor');
     });
 });

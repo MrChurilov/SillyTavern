@@ -6,7 +6,7 @@ import { sanitizePostgresErrorMessage } from './postgres-config.js';
 
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 const MIGRATION_TABLE = 'chat_storage_migrations';
-export const REQUIRED_MIGRATION_VERSION = '001_create_chat_storage';
+export const REQUIRED_MIGRATION_VERSION = '002_add_postgres_chat_runtime_support';
 const MIGRATION_LOCK_KEY = 874_210_135;
 
 /**

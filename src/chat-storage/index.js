@@ -54,6 +54,7 @@ export { ChatStoreRegistry } from './chat-store-registry.js';
 export { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';
 export { groupChatReadStatusCode, loadGroupChatLegacyResponse } from './route-error-policy.js';
 export { JsonlChatStore } from './providers/jsonl-chat-store.js';
+export { PostgresChatStore } from './providers/postgres-chat-store.js';
 export {
     ChatAlreadyExistsError,
     ChatConflictError,
@@ -65,6 +66,7 @@ export {
 } from './chat-storage-errors.js';
 export {
     createCharacterChatRef,
+    createChatScopeRef,
     createGroupChatRef,
     legacyChatArrayToSnapshot,
     snapshotToLegacyChatArray,

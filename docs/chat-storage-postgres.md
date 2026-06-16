@@ -1,6 +1,6 @@
 # PostgreSQL Chat Storage Foundation
 
-PostgreSQL persistence for SillyTavern chats is available for **migrations** and **JSONL import** only. The running application still uses `chatStorage.driver = jsonl`. A future step will add `PostgresChatStore` and allow selecting `postgres` as the active driver.
+PostgreSQL persistence now includes a production-oriented `PostgresChatStore` implementation, but the running application still uses `chatStorage.driver = jsonl` by default. PostgreSQL runtime activation is intentionally deferred until all remaining standard `/api/chats/*` filesystem routes are migrated to `ChatStore` to avoid split storage.
 
 ## Configuration
 
@@ -101,6 +101,20 @@ Role derivation for `chat_messages.role`:
 ### `chat_storage_migrations`
 
 Tracks applied SQL migration versions.
+
+### Runtime support migration (`002_add_postgres_chat_runtime_support`)
+
+Adds:
+
+- session counters: `next_sequence`, `message_count`, `last_message_at`
+- operation-level idempotency table: `chat_write_requests`
+- full text search support: generated `content_tsv` (`simple` config) + GIN index
+
+Backfills imported chats:
+
+- `message_count = COUNT(messages)`
+- `next_sequence = MAX(sequence) + 1` (or `0`)
+- `last_message_at = MAX(send_date)`
 
 ## Migrations
 
@@ -248,7 +262,22 @@ Reports and logs exclude message bodies, credentials, and connection strings.
 
 ## Future: PostgresChatStore
 
-The next step registers a `PostgresChatStore` provider and allows `chatStorage.driver: postgres`. HTTP routes will continue using `getChatStore()` with no contract changes.
+`PostgresChatStore` is implemented and exported for tests/future activation. It supports:
+
+- transactional create/get/header/saveSnapshot/append/info/list/search/rename/delete
+- optimistic concurrency (`expectedVersion`)
+- append idempotency (`idempotencyKey` with request hash)
+- bounded transaction retry (`40001`, `40P01`)
+- normalized storage errors
+
+Runtime activation is still deferred because standard non-headless chat routes still include legacy filesystem code paths.
+
+Before any future activation:
+
+1. migrate remaining standard routes to `getChatStore()`
+2. run `npm run chat-storage:migrate`
+3. run PostgreSQL integration tests with `TEST_DATABASE_URL`
+4. switch `chatStorage.driver` explicitly in config
 
 ## Modules
 
@@ -268,6 +297,7 @@ The next step registers a `PostgresChatStore` provider and allows `chatStorage.d
 ```bash
 npm run test:unit --prefix tests -- jsonl-postgres-import.test.js --runInBand
 TEST_DATABASE_URL=postgres://... npm run test:unit --prefix tests -- postgres-chat-storage.integration.test.js --runInBand
+npm run test:unit --prefix tests -- postgres-chat-store.test.js --runInBand
 ```
 
 Integration tests are skipped when `TEST_DATABASE_URL` is unset.
