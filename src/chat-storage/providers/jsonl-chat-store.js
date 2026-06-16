@@ -520,4 +520,8 @@ export class JsonlChatStore extends ChatStore {
             );
         }
     }
+
+    async shutdown() {
+        // JSONL writes are synchronous; no pool or pending flush at shutdown.
+    }
 }

@@ -260,7 +260,7 @@ describe('initChatStorage', () => {
     test('selects jsonl as the only active provider by default', async () => {
         const { initChatStorage, getChatStore, resetChatStoreForTests } = await import('../src/chat-storage/index.js');
         await resetChatStoreForTests();
-        const store = initChatStorage();
+        const store = await initChatStorage();
         expect(store.name).toBe('jsonl');
         expect(getChatStore()).toBe(store);
         await resetChatStoreForTests();

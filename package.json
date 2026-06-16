@@ -131,7 +131,8 @@
         "plugins:update": "node plugins update",
         "plugins:install": "node plugins install",
         "chat-storage:migrate": "node scripts/chat-storage-migrate.mjs",
-        "chat-storage:import-jsonl": "node scripts/import-jsonl-chats-to-postgres.mjs"
+        "chat-storage:import-jsonl": "node scripts/import-jsonl-chats-to-postgres.mjs",
+        "chat-storage:smoke-postgres": "node scripts/chat-storage-postgres-smoke.mjs"
     },
     "bin": {
         "sillytavern": "./src/server-global.js"

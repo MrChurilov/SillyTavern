@@ -5,25 +5,29 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from '@jest/globals';
 
-const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
-const runtimeDatabaseUrl = process.env.DATABASE_URL;
+import {
+    registerSharedContractTests,
+    registerImporterContractTest,
+} from './chat-store-contract-cases.js';
+import {
+    assertSafeTestDatabaseUrl,
+    createIsolatedPostgresSchema,
+    createSchemaName,
+    dropIsolatedPostgresSchema,
+} from './helpers/postgres-isolated-schema.js';
 
-if (testDatabaseUrl && runtimeDatabaseUrl && testDatabaseUrl === runtimeDatabaseUrl) {
-    throw new Error('TEST_DATABASE_URL must not equal DATABASE_URL');
+const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fixtureRoot = path.join(repoRoot, 'tests/fixtures/chat-storage-postgres');
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+
+if (testDatabaseUrl) {
+    assertSafeTestDatabaseUrl(testDatabaseUrl);
 }
 
 beforeAll(async () => {
     const { setConfigFilePath } = await import('../src/util.js');
     setConfigFilePath(path.join(repoRoot, 'default/config.yaml'));
 });
-
-/**
- * @returns {string}
- */
-function createSchemaName() {
-    return `chat_contract_${Math.random().toString(36).slice(2, 10)}`;
-}
 
 /**
  * @param {string} tmp
@@ -41,79 +45,6 @@ function makeJsonlDirectories(tmp) {
     fs.mkdirSync(directories.groupChats, { recursive: true });
     fs.mkdirSync(directories.backups, { recursive: true });
     return directories;
-}
-
-/**
- * @param {() => import('../src/chat-storage/chat-store.js').ChatStore} getStore
- * @param {string} label
- */
-function registerSharedContractTests(getStore, label) {
-    test('create/get/replace/delete lifecycle preserves raw fields', async () => {
-        const store = getStore();
-        const { createCharacterChatRef } = await import('../src/chat-storage/chat-store.js');
-        const ref = createCharacterChatRef('contract-user', 'Makima', `session-${label}-${Date.now()}`);
-        const header = {
-            chat_metadata: { integrity: 'x-1', unknown: { a: 1 } },
-            user_name: 'unused',
-            character_name: 'unused',
-        };
-        const messages = [
-            { name: 'User', is_user: true, mes: 'hello', swipes: ['hello'] },
-            { name: 'Makima', is_user: false, mes: 'world', extra: { x: 1 } },
-        ];
-
-        await store.createChat(ref, header, { initialMessages: messages });
-        const loaded = await store.getChat(ref);
-        expect(loaded.header.chat_metadata.unknown.a).toBe(1);
-        expect(loaded.messages[0].swipes).toEqual(['hello']);
-
-        await store.saveSnapshot(ref, {
-            header: { ...header, chat_metadata: { ...header.chat_metadata, integrity: 'x-2' } },
-            messages: [messages[0]],
-            version: loaded.version ?? null,
-        }, { createIfMissing: true, force: true });
-
-        const replaced = await store.getChat(ref);
-        expect(replaced.messages).toHaveLength(1);
-        expect(replaced.header.chat_metadata.integrity).toBe('x-2');
-
-        await store.deleteChat(ref);
-        const { ChatNotFoundError } = await import('../src/chat-storage/chat-storage-errors.js');
-        await expect(store.getChat(ref)).rejects.toBeInstanceOf(ChatNotFoundError);
-    });
-
-    test('saveSnapshot requires explicit createIfMissing for first save upsert', async () => {
-        const store = getStore();
-        const { createCharacterChatRef } = await import('../src/chat-storage/chat-store.js');
-        const { ChatNotFoundError } = await import('../src/chat-storage/chat-storage-errors.js');
-        const ref = createCharacterChatRef('contract-user', 'Makima', `missing-${label}-${Date.now()}`);
-        const header = { chat_metadata: {}, user_name: 'unused', character_name: 'unused' };
-        await expect(store.saveSnapshot(ref, { header, messages: [], version: null }))
-            .rejects.toBeInstanceOf(ChatNotFoundError);
-        await store.saveSnapshot(ref, { header, messages: [], version: null }, { createIfMissing: true });
-        await expect(store.getChat(ref)).resolves.toBeTruthy();
-    });
-
-    test('group scope search honors authoritative chatIds', async () => {
-        const store = getStore();
-        const { createGroupChatRef, createChatScopeRef } = await import('../src/chat-storage/chat-store.js');
-        const suffix = `${label}-${Date.now()}`;
-        const header = { chat_metadata: {}, user_name: 'unused', character_name: 'unused' };
-        const refA = createGroupChatRef('contract-user', `group-${suffix}`, `g-a-${suffix}`);
-        const refB = createGroupChatRef('contract-user', `group-${suffix}`, `g-b-${suffix}`);
-        await store.createChat(refA, header, { initialMessages: [{ name: 'User', mes: 'alpha message' }] });
-        await store.createChat(refB, header, { initialMessages: [{ name: 'Bot', mes: 'beta message' }] });
-        const scopeRef = createChatScopeRef('contract-user', 'group', `group-${suffix}`);
-        const empty = await store.searchChats(scopeRef, { query: '', chatIds: [] });
-        expect(empty.items).toEqual([]);
-        const one = await store.searchChats(scopeRef, { query: '', chatIds: [`g-a-${suffix}`] });
-        expect(one.items.map(item => item.file_id)).toEqual([`g-a-${suffix}`]);
-        const text = await store.searchChats(scopeRef, {
-            query: 'beta',
-            chatIds: [`g-a-${suffix}`, `g-b-${suffix}`],
-        });
-        expect(text.items.map(item => item.file_id)).toEqual([`g-b-${suffix}`]);
-    });
 }
 
 describe('chat store contract (jsonl)', () => {
@@ -140,49 +71,23 @@ describe('chat store contract (jsonl)', () => {
 const describePostgresContract = testDatabaseUrl ? describe : describe.skip;
 
 describePostgresContract('chat store contract (postgres)', () => {
-    /** @type {import('pg').Pool} */
+    /** @type {import('pg').Pool | null} */
     let adminPool;
-    /** @type {import('pg').Pool} */
+    /** @type {import('pg').Pool | null} */
     let testPool;
-    /** @type {import('../src/chat-storage/providers/postgres-chat-store.js').PostgresChatStore} */
+    /** @type {import('../src/chat-storage/providers/postgres-chat-store.js').PostgresChatStore | null} */
     let store;
     /** @type {string} */
     let schemaName;
 
-    beforeAll(async () => {
-        const pg = await import('pg');
-        adminPool = new pg.Pool({
-            connectionString: testDatabaseUrl,
-            max: 2,
-            connectionTimeoutMillis: 10_000,
-            idleTimeoutMillis: 30_000,
-        });
-    });
-
     beforeEach(async () => {
-        schemaName = createSchemaName();
-        const adminClient = await adminPool.connect();
-        try {
-            await adminClient.query(`CREATE SCHEMA "${schemaName}"`);
-        } finally {
-            adminClient.release();
-        }
-
-        const pg = await import('pg');
-        testPool = new pg.Pool({
-            connectionString: testDatabaseUrl,
-            max: 5,
-            connectionTimeoutMillis: 10_000,
-            idleTimeoutMillis: 30_000,
-            options: `-c search_path=${schemaName},public`,
-        });
-
-        const { runMigrations } = await import('../src/chat-storage/postgres/migration-runner.js');
-        await runMigrations(testPool);
+        schemaName = createSchemaName('chat_contract');
+        const resources = await createIsolatedPostgresSchema(testDatabaseUrl, schemaName);
+        adminPool = resources.adminPool;
+        testPool = resources.pool;
 
         const { PostgresChatStore } = await import('../src/chat-storage/providers/postgres-chat-store.js');
         store = new PostgresChatStore({ pool: testPool });
-        await store.initialize();
     });
 
     afterEach(async () => {
@@ -190,28 +95,19 @@ describePostgresContract('chat store contract (postgres)', () => {
             await store.shutdown();
             store = null;
         }
-        if (testPool) {
-            await testPool.end();
-            testPool = null;
-        }
-        if (adminPool && schemaName) {
-            const adminClient = await adminPool.connect();
-            try {
-                await adminClient.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
-            } finally {
-                adminClient.release();
-            }
-        }
+        await dropIsolatedPostgresSchema({ adminPool, pool: testPool, schemaName });
+        adminPool = null;
+        testPool = null;
         schemaName = '';
     });
 
-    afterAll(async () => {
-        if (adminPool) {
-            await adminPool.end();
-        }
-    });
-
-    registerSharedContractTests(() => store, 'postgres');
+    registerSharedContractTests(() => /** @type {import('../src/chat-storage/chat-store.js').ChatStore} */ (store), 'postgres');
+    registerImporterContractTest(
+        () => /** @type {import('../src/chat-storage/chat-store.js').ChatStore} */ (store),
+        async () => testPool,
+        'postgres',
+        fixtureRoot,
+    );
 });
 
 if (!testDatabaseUrl) {

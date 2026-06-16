@@ -242,27 +242,68 @@ Each chat imports in **one transaction**. A message failure rolls back the entir
 
 Reports and logs exclude message bodies, credentials, and connection strings.
 
-## Recommended workflow
+## Controlled activation workflow
 
-1. Stop chat writes or put the service into maintenance mode.
+1. Pause writes.
 2. Back up the JSONL data directory.
-3. Apply PostgreSQL migrations: `npm run chat-storage:migrate`
-4. Run dry-run import and review the report.
-5. Run apply import.
-6. Verify session counts and checksums in PostgreSQL.
-7. Keep JSONL as the active provider until `PostgresChatStore` is implemented and tested.
+3. Prepare PostgreSQL.
+4. Apply migrations: `npm run chat-storage:migrate`
+5. Run import dry-run.
+6. Review the report.
+7. Run import apply.
+8. Verify counts, checksums, and sample chats.
+9. Set `chatStorage.driver=postgres`.
+10. Restart.
+11. Run standard and headless smoke tests.
+12. Resume writes.
 
-**Do not delete JSONL after import.** JSONL remains the runtime source of truth until an explicit driver switch.
+Use a copied or synthetic data root for validation before production cutover. Do not delete historical JSONL data.
 
 ## Rollback
 
-- **Before apply:** dry-run is fully read-only.
-- **After apply:** restore PostgreSQL from backup or drop/recreate the target schema on a non-production database, then re-import from JSONL.
-- **Application runtime:** unchanged — still reads/writes JSONL.
+1. Pause writes.
+2. Export PostgreSQL-only changes to JSONL when those writes must be preserved.
+3. Verify export.
+4. Set `chatStorage.driver=jsonl`.
+5. Restart.
 
-## Future: PostgresChatStore
+Important:
 
-`PostgresChatStore` is implemented and exported for tests/future activation. It supports:
+- there is no dual-write;
+- JSONL files stop receiving new messages while PostgreSQL is active;
+- switching back without exporting PostgreSQL-only writes hides those writes;
+- old JSONL files remain untouched.
+- PostgreSQL backups and PITR remain an operational responsibility.
+
+## Runtime selection and safety
+
+Default:
+
+```yaml
+chatStorage:
+  driver: jsonl
+```
+
+PostgreSQL runtime selection remains deferred in this branch:
+
+```yaml
+chatStorage:
+  driver: postgres
+```
+
+Startup safety rules:
+
+- unknown driver fails startup;
+- `driver=postgres` fails with deferred-activation startup error in this branch;
+- no automatic fallback from PostgreSQL to JSONL;
+- no automatic migration at startup;
+- PostgreSQL migration preflight is read-only and instructs administrators to run `npm run chat-storage:migrate` when versions are missing.
+
+`chat-storage:smoke-postgres` is intentionally isolated and only accepts `TEST_DATABASE_URL`.
+
+## Runtime behavior notes
+
+`PostgresChatStore` supports:
 
 - transactional create/get/header/saveSnapshot/append/info/list/search/rename/delete
 - optimistic concurrency (`expectedVersion`)
@@ -270,14 +311,7 @@ Reports and logs exclude message bodies, credentials, and connection strings.
 - bounded transaction retry (`40001`, `40P01`)
 - normalized storage errors
 
-Runtime activation is still deferred because standard non-headless chat routes still include legacy filesystem code paths.
-
-Before any future activation:
-
-1. migrate remaining standard routes to `getChatStore()`
-2. run `npm run chat-storage:migrate`
-3. run PostgreSQL integration tests with `TEST_DATABASE_URL`
-4. switch `chatStorage.driver` explicitly in config
+Standard, group, and headless chat-content routes resolve the same singleton active store through `getChatStore()`. Runtime switching to `postgres` is intentionally blocked until real integration + smoke gates pass.
 
 ## Modules
 
@@ -291,6 +325,7 @@ Before any future activation:
 | `src/chat-storage/postgres/jsonl-importer.js` | Import orchestration |
 | `scripts/chat-storage-migrate.mjs` | Migration CLI |
 | `scripts/import-jsonl-chats-to-postgres.mjs` | Import CLI |
+| `scripts/chat-storage-postgres-smoke.mjs` | Explicit isolated smoke validation |
 
 ## Tests
 
@@ -298,6 +333,20 @@ Before any future activation:
 npm run test:unit --prefix tests -- jsonl-postgres-import.test.js --runInBand
 TEST_DATABASE_URL=postgres://... npm run test:unit --prefix tests -- postgres-chat-storage.integration.test.js --runInBand
 npm run test:unit --prefix tests -- postgres-chat-store.test.js --runInBand
+TEST_DATABASE_URL=postgres://... npm run test:unit --prefix tests -- postgres-chat-storage-routes.integration.test.js --runInBand
+npm run chat-storage:smoke-postgres
 ```
 
-Integration tests are skipped when `TEST_DATABASE_URL` is unset.
+Integration tests are skipped when `TEST_DATABASE_URL` is unset. Skipped suites are not considered successful real-database validation.
+
+## Scope still outside chat-content storage
+
+This migration only moves chat-content persistence. The application still uses filesystem state for:
+
+- character cards;
+- group metadata;
+- vectors;
+- historical backups;
+- settings.
+
+SillyTavern is not fully stateless or horizontally scalable across all subsystems yet.

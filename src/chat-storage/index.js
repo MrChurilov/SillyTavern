@@ -21,6 +21,10 @@ export {
 /** @type {import('./chat-store.js').ChatStore | null} */
 let activeStore = null;
 
+/** @type {boolean} */
+let shutdownComplete = false;
+const POSTGRES_RUNTIME_ACTIVATION_ENABLED = false;
+
 /**
  * Select the configured provider from a registry (used by startup and tests).
  *
@@ -36,25 +40,52 @@ export function selectActiveChatStore(registry, config) {
 /**
  * Initialize the active chat storage provider.
  *
- * PostgreSQL runtime activation is intentionally deferred until real route
- * integration tests pass against a live database. Only JSONL is registered here.
- *
- * @returns {import('./chat-store.js').ChatStore}
+ * @param {{ registry?: ChatStoreRegistry, skipPostgresPreflight?: boolean }} [options]
+ * @returns {Promise<import('./chat-store.js').ChatStore>}
  */
-export function initChatStorage() {
-    const registry = new ChatStoreRegistry();
+export async function initChatStorage(options = {}) {
+    if (activeStore) {
+        return activeStore;
+    }
+
+    shutdownComplete = false;
+    const registry = options.registry ?? new ChatStoreRegistry();
     registry.register('jsonl', () => new JsonlChatStore());
 
     const config = loadChatStorageConfig();
-    if (config.driver !== 'jsonl') {
-        throw new Error(
-            `Chat storage driver "${config.driver}" is not active at runtime. ` +
-            'PostgreSQL activation is deferred; only jsonl is available until route integration is complete.',
-        );
+
+    if (config.driver === 'postgres') {
+        if (!POSTGRES_RUNTIME_ACTIVATION_ENABLED) {
+            throw new Error(
+                'Chat storage driver "postgres" is not active at runtime yet. ' +
+                'Activation remains deferred until real TEST_DATABASE_URL integration and smoke validation are completed.',
+            );
+        }
+        if (options.skipPostgresPreflight) {
+            const { PostgresChatStore } = await import('./providers/postgres-chat-store.js');
+            const { getPostgresPool } = await import('./postgres/postgres-client.js');
+            registry.register('postgres', () => new PostgresChatStore({
+                pool: getPostgresPool(),
+                manageSharedPool: true,
+            }));
+        } else {
+            const { preparePostgresRuntime } = await import('./postgres/postgres-runtime-init.js');
+            await preparePostgresRuntime(registry);
+        }
     }
 
-    activeStore = selectActiveChatStore(registry, config);
-    return activeStore;
+    try {
+        validateChatStorageConfig(config, registry);
+        activeStore = selectActiveChatStore(registry, config);
+        return activeStore;
+    } catch (error) {
+        activeStore = null;
+        const { shutdownPostgresPool, isSharedPostgresPoolInitialized } = await import('./postgres/postgres-client.js');
+        if (isSharedPostgresPoolInitialized()) {
+            await shutdownPostgresPool();
+        }
+        throw error;
+    }
 }
 
 /**
@@ -69,18 +100,25 @@ export function getChatStore() {
 
 /**
  * Shut down the active chat storage provider.
- * Retained for migration scripts and future PostgreSQL runtime activation.
  *
  * @returns {Promise<void>}
  */
 export async function shutdownChatStorage() {
+    if (shutdownComplete) {
+        return;
+    }
+    shutdownComplete = true;
+
     if (!activeStore) {
         return;
     }
-    if (typeof activeStore.shutdown === 'function') {
-        await activeStore.shutdown();
-    }
+
+    const store = activeStore;
     activeStore = null;
+
+    if (typeof store.shutdown === 'function') {
+        await store.shutdown();
+    }
 }
 
 /**
@@ -90,6 +128,7 @@ export async function shutdownChatStorage() {
  */
 export function _setActiveChatStoreForTests(store) {
     activeStore = store;
+    shutdownComplete = false;
 }
 
 /** @deprecated Use _setActiveChatStoreForTests */
@@ -101,8 +140,8 @@ export function setChatStoreForTests(store) {
  * @returns {Promise<void>}
  */
 export async function resetChatStoreForTests() {
-    if (activeStore && typeof activeStore.shutdown === 'function') {
-        await activeStore.shutdown();
-    }
-    activeStore = null;
+    await shutdownChatStorage();
+    shutdownComplete = false;
+    const { shutdownPostgresPool } = await import('./postgres/postgres-client.js');
+    await shutdownPostgresPool();
 }

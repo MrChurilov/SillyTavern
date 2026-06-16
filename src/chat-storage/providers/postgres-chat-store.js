@@ -8,7 +8,7 @@ import {
     ChatNotFoundError,
     ChatValidationError,
 } from '../chat-storage-errors.js';
-import { getPostgresPool } from '../postgres/postgres-client.js';
+import { getPostgresPool, shutdownPostgresPool } from '../postgres/postgres-client.js';
 import { translatePostgresError } from '../postgres/postgres-error-translation.js';
 import { withRetryingTransaction } from '../postgres/postgres-transaction.js';
 import { deriveMessageColumns } from '../postgres/jsonl-import-core.js';
@@ -53,13 +53,15 @@ function computeRequestHash(ref, messages, options = {}) {
 }
 
 export class PostgresChatStore extends ChatStore {
-    constructor({ pool = null, ownPool = false, transactionRetries = 3, sleep = null } = {}) {
+    constructor({ pool = null, ownPool = false, manageSharedPool = false, transactionRetries = 3, sleep = null } = {}) {
         super();
         this.pool = pool ?? getPostgresPool();
         this.ownPool = ownPool;
+        this.manageSharedPool = manageSharedPool;
         this.transactionRetries = transactionRetries;
         this.sleep = sleep;
         this.closed = false;
+        this._shutdownComplete = false;
     }
 
     get name() {
@@ -79,11 +81,22 @@ export class PostgresChatStore extends ChatStore {
     }
 
     async close() {
-        if (this.closed || !this.ownPool) {
+        await this.shutdown();
+    }
+
+    async shutdown() {
+        if (this._shutdownComplete) {
             return;
         }
+        this._shutdownComplete = true;
         this.closed = true;
-        await this.pool.end();
+        if (this.manageSharedPool) {
+            await shutdownPostgresPool();
+            return;
+        }
+        if (this.ownPool) {
+            await this.pool.end();
+        }
     }
 
     #assertOpen() {

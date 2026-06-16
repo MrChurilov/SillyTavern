@@ -36,7 +36,13 @@ The JSONL provider preserves existing behavior:
 
 PostgreSQL foundation (schema, migrations, JSONL import) plus `PostgresChatStore` is implemented under `src/chat-storage/postgres/` and `src/chat-storage/providers/postgres-chat-store.js`. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
 
-**Runtime activation is deferred.** `initChatStorage()` registers only `jsonl`. Setting `chatStorage.driver` to `postgres` fails at startup until a separate activation step wires standard/group routes against a live database and passes integration tests. Migration scripts, the JSONL importer, and provider unit/contract tests remain available without `DATABASE_URL` at normal server startup.
+`postgres` runtime activation is currently deferred. `jsonl` remains the default and only active runtime driver in this branch.
+
+Exactly one provider is active at runtime:
+
+- `chatStorage.driver: jsonl` → JSONL only
+
+There is still no dual-write, no runtime fallback, and no automatic migration.
 
 Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
 
@@ -62,7 +68,7 @@ chatStorage:
   driver: jsonl
 ```
 
-Future:
+Optional PostgreSQL:
 
 ```yaml
 chatStorage:
@@ -76,6 +82,19 @@ chatStorage:
 ```
 
 `DATABASE_URL` is also accepted directly. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
+
+### PostgreSQL runtime behavior (deferred)
+
+Selecting `chatStorage.driver=postgres` fails startup with a safe deferred-activation error in this branch because real-database activation gates are not yet satisfied in this environment.
+
+### JSONL startup behavior
+
+When `chatStorage.driver` is absent or `jsonl`, startup:
+
+- instantiates JSONL only;
+- does not require PostgreSQL configuration;
+- does not create a PostgreSQL pool;
+- does not run migration preflight.
 
 ## Error handling
 
@@ -126,7 +145,7 @@ Headless chat persistence now routes all read/write operations through `getChatS
 
 **JSONL remains the active provider.** Switching to PostgreSQL later requires only a new `ChatStore` implementation and an explicit migration; headless HTTP routes do not need to change.
 
-### Not yet migrated (direct filesystem / legacy helpers)
+### Remaining legacy JSONL-only routes (non-ChatStore)
 
 **`src/endpoints/chats.js`**
 
@@ -154,7 +173,7 @@ Headless chat persistence now routes all read/write operations through `getChatS
 
 Legacy helpers `trySaveChat`, `getChatData`, and `getChatInfo` remain exported from `src/chat-storage/index.js` for gradual migration.
 
-PostgreSQL is intentionally not selected in normal runtime yet: remaining legacy standard routes must be migrated first.
+These routes continue to read JSONL directly for legacy/non-primary flows (for example backup browsing and loose-file maintenance), but primary chat content for standard/group/headless routes now uses `getChatStore()`.
 
 ## Tests
 

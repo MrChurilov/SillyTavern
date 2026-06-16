@@ -478,6 +478,76 @@ describe('standard/group chat services', () => {
         expect(fs.existsSync(path.join(directories.groupChats, `${expected}.jsonl`))).toBe(true);
         expect(fs.existsSync(path.join(directories.groupChats, 'chat-a.jsonl'))).toBe(false);
     });
+
+    test('listRecentChats preserves avatar/group fields and pinned ordering', async () => {
+        const { listRecentChats } = await import('../src/endpoints/chats-service.js');
+        fs.mkdirSync(directories.characters, { recursive: true });
+        fs.writeFileSync(path.join(directories.characters, 'Makima.png'), '');
+        writeGroup(directories, {
+            id: 'group-a',
+            chat_id: 'group-chat',
+            chats: ['group-chat'],
+        });
+        fs.writeFileSync(
+            path.join(directories.chats, 'legacy-root.jsonl'),
+            '{"chat_metadata":{},"user_name":"unused","character_name":"unused"}\n{"name":"User","is_user":true,"mes":"legacy"}\n',
+        );
+
+        mockStore.listChats.mockResolvedValueOnce({
+            items: [{
+                file_name: 'char-chat.jsonl',
+                file_id: 'char-chat',
+                chat_items: 2,
+                mes: 'char',
+                last_mes: '2026-01-02T00:00:00.000Z',
+            }],
+            nextCursor: null,
+        });
+        mockStore.searchChats.mockResolvedValueOnce({
+            items: [{
+                file_name: 'group-chat.jsonl',
+                file_id: 'group-chat',
+                chat_items: 1,
+                mes: 'group',
+                last_mes: 1_700_000_000_000,
+            }],
+            nextCursor: null,
+        });
+
+        const results = await listRecentChats(directories, 'user', {
+            max: 10,
+            pinned: [{ file_name: 'group-chat.jsonl', group: 'group-a' }],
+        });
+        expect(results[0].group).toBe('group-a');
+        expect(results.some(item => item.avatar === 'Makima.png')).toBe(true);
+        expect(results.some(item => item.file_name === 'legacy-root.jsonl')).toBe(true);
+    });
+
+    test('listRecentChats normalizes numeric, ISO and invalid timestamps', async () => {
+        const { listRecentChats } = await import('../src/endpoints/chats-service.js');
+        fs.mkdirSync(directories.characters, { recursive: true });
+        fs.writeFileSync(path.join(directories.characters, 'Makima.png'), '');
+        mockStore.listChats.mockResolvedValueOnce({
+            items: [
+                { file_name: 'n.jsonl', file_id: 'n', chat_items: 1, mes: 'n', last_mes: 1_700_000_100_000 },
+                { file_name: 's.jsonl', file_id: 's', chat_items: 1, mes: 's', last_mes: '2026-01-03T00:00:00.000Z' },
+                { file_name: 'i.jsonl', file_id: 'i', chat_items: 1, mes: 'i', last_mes: 'not-a-date' },
+            ],
+            nextCursor: null,
+        });
+        mockStore.searchChats.mockResolvedValue({ items: [], nextCursor: null });
+
+        const results = await listRecentChats(directories, 'user', { max: 10 });
+        expect(results.map(item => item.file_name)).toEqual(['s.jsonl', 'n.jsonl', 'i.jsonl']);
+    });
+
+    test('listRecentChats propagates provider failures', async () => {
+        const { listRecentChats } = await import('../src/endpoints/chats-service.js');
+        fs.mkdirSync(directories.characters, { recursive: true });
+        fs.writeFileSync(path.join(directories.characters, 'Makima.png'), '');
+        mockStore.listChats.mockRejectedValueOnce(new Error('list failed'));
+        await expect(listRecentChats(directories, 'user')).rejects.toThrow('list failed');
+    });
 });
 
 describe('mapChatRouteStatus', () => {

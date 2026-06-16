@@ -283,7 +283,7 @@ setupPrivateEndpoints(app);
  * @returns {Promise<void>}
  */
 async function preSetupTasks() {
-    initChatStorage();
+    await initChatStorage();
 
     const version = await getVersion();
 
@@ -320,6 +320,8 @@ async function preSetupTasks() {
     const exitProcess = async () => {
         if (isExiting) return;
         isExiting = true;
+        const { shutdownChatStorage } = await import('./chat-storage/index.js');
+        await shutdownChatStorage();
         await statsOnExit();
         if (typeof cleanupPlugins === 'function') {
             await cleanupPlugins();

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 
 import {
     getChatStore,
@@ -15,6 +16,8 @@ import {
     snapshotToLegacyChatArray,
     normalizeLegacyChatIdFromFilename,
     ChatValidationError,
+    ChatNotFoundError,
+    getChatInfo as getLegacyChatInfo,
 } from '../chat-storage/index.js';
 import { isPathUnderParent } from '../util.js';
 
@@ -30,6 +33,27 @@ export function getPreviewMessage(lastMessage) {
     return lastMessage.length > strlen
         ? '...' + lastMessage.substring(lastMessage.length - strlen)
         : lastMessage;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function normalizeRecentTimestamp(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return value;
+    }
+    if (typeof value === 'string' && value.trim()) {
+        const numeric = Number(value);
+        if (Number.isFinite(numeric)) {
+            return numeric;
+        }
+        const parsed = Date.parse(value);
+        if (Number.isFinite(parsed)) {
+            return parsed;
+        }
+    }
+    return 0;
 }
 
 /**
@@ -281,6 +305,107 @@ export async function searchChats(directories, handle, body) {
         last_mes: chatInfo.last_mes,
         preview_message: getPreviewMessage(chatInfo.mes),
     }));
+}
+
+/**
+ * @param {import('../users.js').UserDirectoryList} directories
+ * @param {string} handle
+ * @param {{ withMetadata?: boolean, max?: number, pinned?: object[] }} [options]
+ */
+export async function listRecentChats(directories, handle, options = {}) {
+    const store = getChatStore();
+    const withMetadata = !!options.withMetadata;
+    /** @type {Array<object & { mtime: number, pngFile?: string, groupId?: string }>} */
+    const allItems = [];
+
+    const pngDirents = await fs.promises.readdir(directories.characters, { withFileTypes: true });
+    for (const dirent of pngDirents) {
+        if (!dirent.isFile() || path.extname(dirent.name) !== '.png') {
+            continue;
+        }
+        const scopeId = characterScopeIdFromAvatarUrl(dirent.name);
+        const scopeRef = createChatScopeRef(handle, 'character', scopeId);
+        const pages = await collectAllChatPages(cursor =>
+            store.listChats(scopeRef, { withMetadata, cursor, limit: 200 }),
+        );
+        for (const item of pages) {
+            allItems.push({
+                ...item,
+                avatar: dirent.name,
+                mtime: normalizeRecentTimestamp(item.last_mes),
+            });
+        }
+    }
+
+    const groupDirents = await fs.promises.readdir(directories.groups, { withFileTypes: true });
+    for (const dirent of groupDirents) {
+        if (!dirent.isFile() || path.extname(dirent.name) !== '.json') {
+            continue;
+        }
+        try {
+            const groupPath = path.join(directories.groups, dirent.name);
+            const groupData = JSON.parse(await fs.promises.readFile(groupPath, 'utf8'));
+            if (!groupData?.id) {
+                continue;
+            }
+            const scopeRef = createChatScopeRef(handle, 'group', String(groupData.id));
+            const chatIds = getGroupChatIdsFromMetadata(directories, String(groupData.id));
+            const pages = await collectAllChatPages(cursor =>
+                store.searchChats(scopeRef, { query: '', chatIds, withMetadata, cursor, limit: 200 }),
+            );
+            for (const item of pages) {
+                allItems.push({
+                    ...item,
+                    group: groupData.id,
+                    mtime: normalizeRecentTimestamp(item.last_mes),
+                });
+            }
+        } catch {
+            continue;
+        }
+    }
+
+    // Preserve legacy root-level chats (data/<handle>/chats/*.jsonl) for JSONL compatibility.
+    const rootDirents = await fs.promises.readdir(directories.chats, { withFileTypes: true });
+    for (const dirent of rootDirents) {
+        if (!dirent.isFile() || path.extname(dirent.name) !== '.jsonl') {
+            continue;
+        }
+        const filePath = path.join(directories.chats, dirent.name);
+        try {
+            const info = await getLegacyChatInfo(filePath, {}, withMetadata);
+            if (!info?.file_name) {
+                continue;
+            }
+            allItems.push({
+                ...info,
+                mtime: normalizeRecentTimestamp(info.last_mes),
+            });
+        } catch (error) {
+            if (error instanceof ChatNotFoundError) {
+                continue;
+            }
+            throw error;
+        }
+    }
+
+    const pinnedChats = Array.isArray(options.pinned) ? options.pinned : [];
+    const max = Number(options.max ?? Number.MAX_SAFE_INTEGER) + pinnedChats.length;
+    const isPinned = (entry) => pinnedChats.some(p =>
+        p.file_name === entry.file_name &&
+        (p.avatar === entry.avatar || p.group === entry.group),
+    );
+
+    return allItems
+        .sort((a, b) => {
+            const isAPinned = isPinned(a);
+            const isBPinned = isPinned(b);
+            if (isAPinned && !isBPinned) return -1;
+            if (!isAPinned && isBPinned) return 1;
+            return b.mtime - a.mtime;
+        })
+        .slice(0, max)
+        .filter(item => item.file_name);
 }
 
 export { parseAndValidateJsonlSnapshot };

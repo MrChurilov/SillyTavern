@@ -38,6 +38,27 @@ export function getPostgresPool(options = {}) {
 }
 
 /**
+ * Create and register the process-wide PostgreSQL pool (runtime startup).
+ *
+ * @param {import('./postgres-config.js').PostgresConfig} config
+ * @returns {import('pg').Pool}
+ */
+export function initializeSharedPostgresPool(config) {
+    if (sharedPool) {
+        throw new Error('PostgreSQL pool is already initialized');
+    }
+    sharedPool = createPostgresPool(config);
+    return sharedPool;
+}
+
+/**
+ * @returns {boolean}
+ */
+export function isSharedPostgresPoolInitialized() {
+    return sharedPool !== null;
+}
+
+/**
  * Gracefully close the shared pool (safe to call when no pool exists).
  * @returns {Promise<void>}
  */
