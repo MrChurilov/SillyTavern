@@ -7,7 +7,6 @@ import sanitize from 'sanitize-filename';
 import _ from 'lodash';
 
 import {
-    ChatNotFoundError,
     ChatStorageUnavailableError,
     ChatValidationError,
 } from '../chat-storage-errors.js';

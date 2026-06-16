@@ -412,4 +412,30 @@ describe('Postgres helper translation and retries', () => {
         const store = new PostgresChatStore({ pool });
         await expect(store.getChat(ref)).rejects.toBeInstanceOf(ChatStorageUnavailableError);
     });
+
+    test('empty group search honors chatIds with pagination', async () => {
+        const pool = makePool((sql, params) => {
+            if (sql.includes('external_chat_id = ANY') && sql.includes('LIMIT')) {
+                return {
+                    rows: [
+                        { external_chat_id: 'gc1', message_count: 1, last_message_at: new Date('2026-01-02T00:00:00.000Z'), updated_at: new Date('2026-01-02T00:00:00.000Z'), id: '2' },
+                        { external_chat_id: 'gc2', message_count: 1, last_message_at: new Date('2026-01-01T00:00:00.000Z'), updated_at: new Date('2026-01-01T00:00:00.000Z'), id: '1' },
+                    ],
+                };
+            }
+            if (sql.includes('FROM chat_sessions') && sql.includes('LIMIT') && !sql.includes('ANY')) {
+                throw new Error('listChats should not be called for empty group chatIds search');
+            }
+            return { rows: [] };
+        });
+        const store = new PostgresChatStore({ pool });
+        const scopeRef = { handle: 'u', scope: 'group', scopeId: 'g1' };
+        const empty = await store.searchChats(scopeRef, { query: '', chatIds: [] });
+        expect(empty.items).toEqual([]);
+        const page = await store.searchChats(scopeRef, { query: '', chatIds: ['gc1', 'gc2'], limit: 2 });
+        expect(page.items.map(item => item.file_id)).toEqual(['gc1', 'gc2']);
+        const paginatedQuery = pool.sql.find(entry => entry.text.includes('ANY') && entry.text.includes('LIMIT'));
+        expect(paginatedQuery?.params?.[6]).toBe(3);
+        expect(pool.released()).toBeGreaterThan(0);
+    });
 });

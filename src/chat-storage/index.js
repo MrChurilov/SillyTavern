@@ -2,6 +2,22 @@ import { ChatStoreRegistry } from './chat-store-registry.js';
 import { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';
 import { JsonlChatStore } from './providers/jsonl-chat-store.js';
 
+export { PostgresChatStore } from './providers/postgres-chat-store.js';
+export { JsonlChatStore } from './providers/jsonl-chat-store.js';
+export { ChatStoreRegistry } from './chat-store-registry.js';
+export { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';
+export * from './chat-storage-errors.js';
+export * from './chat-store.js';
+export * from './route-error-policy.js';
+export * from './route-helpers.js';
+export {
+    CHAT_BACKUPS_PREFIX,
+    getChatData,
+    getChatInfo,
+    IntegrityMismatchError,
+    trySaveChat,
+} from './providers/jsonl-persistence.js';
+
 /** @type {import('./chat-store.js').ChatStore | null} */
 let activeStore = null;
 
@@ -18,7 +34,11 @@ export function selectActiveChatStore(registry, config) {
 }
 
 /**
- * Register drivers, validate configuration, and select the single active provider.
+ * Initialize the active chat storage provider.
+ *
+ * PostgreSQL runtime activation is intentionally deferred until real route
+ * integration tests pass against a live database. Only JSONL is registered here.
+ *
  * @returns {import('./chat-store.js').ChatStore}
  */
 export function initChatStorage() {
@@ -26,6 +46,13 @@ export function initChatStorage() {
     registry.register('jsonl', () => new JsonlChatStore());
 
     const config = loadChatStorageConfig();
+    if (config.driver !== 'jsonl') {
+        throw new Error(
+            `Chat storage driver "${config.driver}" is not active at runtime. ` +
+            'PostgreSQL activation is deferred; only jsonl is available until route integration is complete.',
+        );
+    }
+
     activeStore = selectActiveChatStore(registry, config);
     return activeStore;
 }
@@ -41,6 +68,22 @@ export function getChatStore() {
 }
 
 /**
+ * Shut down the active chat storage provider.
+ * Retained for migration scripts and future PostgreSQL runtime activation.
+ *
+ * @returns {Promise<void>}
+ */
+export async function shutdownChatStorage() {
+    if (!activeStore) {
+        return;
+    }
+    if (typeof activeStore.shutdown === 'function') {
+        await activeStore.shutdown();
+    }
+    activeStore = null;
+}
+
+/**
  * Replace the active store (unit tests only).
  *
  * @param {import('./chat-store.js').ChatStore | null} store
@@ -49,34 +92,17 @@ export function _setActiveChatStoreForTests(store) {
     activeStore = store;
 }
 
-export { ChatStore } from './chat-store.js';
-export { ChatStoreRegistry } from './chat-store-registry.js';
-export { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';
-export { groupChatReadStatusCode, loadGroupChatLegacyResponse } from './route-error-policy.js';
-export { JsonlChatStore } from './providers/jsonl-chat-store.js';
-export { PostgresChatStore } from './providers/postgres-chat-store.js';
-export {
-    ChatAlreadyExistsError,
-    ChatConflictError,
-    ChatDuplicateRequestError,
-    ChatNotFoundError,
-    ChatStorageError,
-    ChatStorageUnavailableError,
-    ChatValidationError,
-} from './chat-storage-errors.js';
-export {
-    createCharacterChatRef,
-    createChatScopeRef,
-    createGroupChatRef,
-    legacyChatArrayToSnapshot,
-    snapshotToLegacyChatArray,
-} from './chat-store.js';
+/** @deprecated Use _setActiveChatStoreForTests */
+export function setChatStoreForTests(store) {
+    _setActiveChatStoreForTests(store);
+}
 
-// Re-export persistence helpers used by legacy endpoints during migration.
-export {
-    CHAT_BACKUPS_PREFIX,
-    getChatData,
-    getChatInfo,
-    IntegrityMismatchError,
-    trySaveChat,
-} from './providers/jsonl-persistence.js';
+/**
+ * @returns {Promise<void>}
+ */
+export async function resetChatStoreForTests() {
+    if (activeStore && typeof activeStore.shutdown === 'function') {
+        await activeStore.shutdown();
+    }
+    activeStore = null;
+}

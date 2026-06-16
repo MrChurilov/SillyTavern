@@ -258,10 +258,12 @@ describe('group chat read error policy', () => {
 
 describe('initChatStorage', () => {
     test('selects jsonl as the only active provider by default', async () => {
-        const { initChatStorage, getChatStore } = await import('../src/chat-storage/index.js');
+        const { initChatStorage, getChatStore, resetChatStoreForTests } = await import('../src/chat-storage/index.js');
+        await resetChatStoreForTests();
         const store = initChatStorage();
         expect(store.name).toBe('jsonl');
         expect(getChatStore()).toBe(store);
+        await resetChatStoreForTests();
     });
 });
 
@@ -313,7 +315,7 @@ describe('JsonlChatStore', () => {
             version: null,
         };
 
-        await store.saveSnapshot(ref, snapshot, { force: true });
+        await store.saveSnapshot(ref, snapshot, { force: true, createIfMissing: true });
         const loaded = await store.getChat(ref);
 
         expect(loaded.header.chat_metadata.integrity).toBe('test-integrity-uuid');
@@ -339,7 +341,7 @@ describe('JsonlChatStore', () => {
             messages: [{ mes: 'first', is_user: true }],
             integrityToken: 'append-test',
             version: null,
-        }, { force: true });
+        }, { force: true, createIfMissing: true });
 
         await store.appendMessages(ref, [{ mes: 'second', is_user: false }], { force: true });
         const loaded = await store.getChat(ref);
@@ -444,7 +446,7 @@ describe('JsonlChatStore', () => {
             messages: [{ mes: 'safe name', is_user: true }],
             integrityToken: 'chapter-dots',
             version: null,
-        }, { force: true });
+        }, { force: true, createIfMissing: true });
 
         const loaded = await store.getChat(ref);
         expect(loaded.messages[0].mes).toBe('safe name');
@@ -473,7 +475,7 @@ describe('JsonlChatStore', () => {
             messages: [{ mes: 'only write', is_user: true }],
             integrityToken: 'no-reread',
             version: null,
-        }, { force: true });
+        }, { force: true, createIfMissing: true });
 
         expect(readSpy).not.toHaveBeenCalled();
         readSpy.mockRestore();
@@ -497,7 +499,7 @@ describe('JsonlChatStore', () => {
             messages: [{ mes: 'seed', is_user: true }],
             integrityToken: 'append-once',
             version: null,
-        }, { force: true });
+        }, { force: true, createIfMissing: true });
 
         readSpy.mockClear();
 
@@ -558,6 +560,73 @@ describe('JsonlChatStore', () => {
             messages: [],
             version: null,
         }, { idempotencyKey: 'key-1' })).rejects.toBeInstanceOf(ChatValidationError);
+    });
+
+    test('saveSnapshot only creates when createIfMissing is true', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const ref = createCharacterChatRef('test-user', 'TestChar', 'create-if-missing');
+        fs.mkdirSync(path.join(directories.chats, 'TestChar'), { recursive: true });
+        const header = { chat_metadata: {}, user_name: 'unused', character_name: 'unused' };
+
+        await expect(store.saveSnapshot(ref, { header, messages: [], version: null }))
+            .rejects.toBeInstanceOf(ChatNotFoundError);
+        await store.saveSnapshot(ref, { header, messages: [{ mes: 'first' }], version: null }, { createIfMissing: true });
+        const loaded = await store.getChat(ref);
+        expect(loaded.messages[0].mes).toBe('first');
+    });
+
+    test('group search with empty chatIds returns no results', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const { createChatScopeRef, createGroupChatRef } = await import('../src/chat-storage/chat-store.js');
+        const header = { chat_metadata: {}, user_name: 'unused', character_name: 'unused' };
+        await store.createChat(createGroupChatRef('test-user', 'g1', 'gc1'), header, {
+            initialMessages: [{ name: 'User', mes: 'hello group', is_user: true, send_date: '2026-01-01T00:00:00.000Z' }],
+        });
+        const scopeRef = createChatScopeRef('test-user', 'group', 'g1');
+        const empty = await store.searchChats(scopeRef, { query: '', chatIds: [] });
+        expect(empty.items).toEqual([]);
+        const filtered = await store.searchChats(scopeRef, { query: '', chatIds: ['gc1'] });
+        expect(filtered.items.map(item => item.file_id)).toEqual(['gc1']);
+    });
+
+    test('listChats returns empty page when character chat directory is missing', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const { createChatScopeRef } = await import('../src/chat-storage/chat-store.js');
+        const scopeRef = createChatScopeRef('test-user', 'character', 'MissingChar');
+
+        const listed = await store.listChats(scopeRef);
+        expect(listed).toEqual({ items: [], nextCursor: null });
+    });
+
+    test('searchChats returns empty results when character chat directory is missing', async () => {
+        const directories = makeTestDirectories(tmpDir);
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const { createChatScopeRef } = await import('../src/chat-storage/chat-store.js');
+        const scopeRef = createChatScopeRef('test-user', 'character', 'MissingChar');
+
+        const emptyQuery = await store.searchChats(scopeRef, { query: '' });
+        expect(emptyQuery).toEqual({ items: [], nextCursor: null });
+
+        const withQuery = await store.searchChats(scopeRef, { query: 'hello' });
+        expect(withQuery).toEqual({ items: [], nextCursor: null });
+    });
+
+    test('listChats throws ChatStorageUnavailableError for unreadable character chat directory', async () => {
+        const readdirSpy = jest.spyOn(fs.promises, 'readdir').mockRejectedValue(
+            Object.assign(new Error('EACCES'), { code: 'EACCES' }),
+        );
+
+        const directories = makeTestDirectories(tmpDir);
+        fs.mkdirSync(path.join(directories.chats, 'TestChar'), { recursive: true });
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        const { createChatScopeRef } = await import('../src/chat-storage/chat-store.js');
+        const scopeRef = createChatScopeRef('test-user', 'character', 'TestChar');
+
+        await expect(store.listChats(scopeRef)).rejects.toBeInstanceOf(ChatStorageUnavailableError);
+        readdirSpy.mockRestore();
     });
 });
 
@@ -648,5 +717,194 @@ describe('getChatInfo', () => {
         expect(error.cause?.code).toBe('EIO');
 
         createReadStreamSpy.mockRestore();
+    });
+});
+
+describe('JSONL migrated route regression', () => {
+    /** @type {string} */
+    let tmpDir;
+
+    beforeEach(() => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-jsonl-regression-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    test('full character and group flow through JsonlChatStore', async () => {
+        const { JsonlChatStore } = await import('../src/chat-storage/providers/jsonl-chat-store.js');
+        const {
+            createCharacterChatRef,
+            characterScopeIdFromAvatarUrl,
+        } = await import('../src/chat-storage/chat-store.js');
+        const {
+            saveStandardChat,
+            getStandardChat,
+            listCharacterChats,
+            searchChats,
+            exportChat,
+            importGroupSnapshot,
+            importCharacterSnapshot,
+            getGroupChat,
+            getGroupChatInfo,
+            saveGroupChat,
+            deleteGroupChat,
+            deleteStandardChat,
+        } = await import('../src/endpoints/chats-service.js');
+        const {
+            parseImportedJsonlSnapshot,
+            parseAndValidateJsonlSnapshot,
+            safeRemoveUpload,
+        } = await import('../src/chat-storage/route-helpers.js');
+        const { ChatValidationError, ChatStorageUnavailableError } = await import('../src/chat-storage/chat-storage-errors.js');
+        const { setChatStoreForTests, resetChatStoreForTests } = await import('../src/chat-storage/index.js');
+
+        const directories = {
+            root: tmpDir,
+            chats: path.join(tmpDir, 'chats'),
+            groupChats: path.join(tmpDir, 'group chats'),
+            backups: path.join(tmpDir, 'backups'),
+            characters: path.join(tmpDir, 'characters'),
+            groups: path.join(tmpDir, 'groups'),
+        };
+        fs.mkdirSync(path.join(directories.chats, 'Makima'), { recursive: true });
+        fs.mkdirSync(directories.groupChats, { recursive: true });
+        fs.mkdirSync(directories.backups, { recursive: true });
+        fs.mkdirSync(directories.groups, { recursive: true });
+        fs.writeFileSync(path.join(directories.groups, 'group-1.json'), JSON.stringify({
+            id: 'group-1',
+            chat_id: 'group-main',
+            chats: ['group-main'],
+        }));
+
+        const store = new JsonlChatStore({ getDirectories: () => directories });
+        setChatStoreForTests(store);
+
+        const scopeId = characterScopeIdFromAvatarUrl('Makima.png');
+        expect(scopeId).toBe('Makima');
+        expect(characterScopeIdFromAvatarUrl('MAKIMA.PNG')).toBe('MAKIMA');
+        expect(fs.existsSync(path.join(directories.chats, 'Makima.png'))).toBe(false);
+
+        const header = { chat_metadata: { integrity: 'reg-1' }, user_name: 'unused', character_name: 'unused' };
+        const messages = [
+            { name: 'User', is_user: true, mes: 'hello' },
+            { name: 'Makima', is_user: false, mes: 'world' },
+        ];
+        await saveStandardChat('user', 'Makima.png', 'session-1', [header, ...messages], true);
+
+        const filePath = path.join(directories.chats, 'Makima', 'session-1.jsonl');
+        expect(fs.existsSync(filePath)).toBe(true);
+        const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/).filter(Boolean);
+        expect(JSON.parse(lines[0]).chat_metadata.integrity).toBe('reg-1');
+        expect(JSON.parse(lines[1]).mes).toBe('hello');
+
+        const loaded = await getStandardChat(directories, 'user', 'Makima.png', 'session-1');
+        expect(loaded).toHaveLength(3);
+
+        await store.saveSnapshot(createCharacterChatRef('user', 'Makima', 'session-1'), {
+            header: { ...header, chat_metadata: { integrity: 'reg-2' } },
+            messages: [messages[0]],
+            version: null,
+        }, { force: true, createIfMissing: true });
+        const replaced = await getStandardChat(directories, 'user', 'Makima.png', 'session-1');
+        expect(replaced).toHaveLength(2);
+
+        const listed = await listCharacterChats('user', 'Makima.png');
+        expect(listed.some(item => item.file_id === 'session-1')).toBe(true);
+
+        const emptySearch = await searchChats(directories, 'user', { avatar_url: 'Makima.png', query: '' });
+        expect(emptySearch.length).toBeGreaterThan(0);
+        const textSearch = await searchChats(directories, 'user', { avatar_url: 'Makima.png', query: 'hello' });
+        expect(textSearch.some(item => item.file_name === 'session-1')).toBe(true);
+
+        await store.renameChat(createCharacterChatRef('user', 'Makima', 'session-1'), { newChatId: 'session-renamed' });
+        const exported = await exportChat(directories, 'user', {
+            avatar_url: 'Makima.png',
+            file: 'session-renamed.jsonl',
+            format: 'jsonl',
+        });
+        expect(exported.result).toContain('hello');
+
+        const importedGroupChat = await importGroupSnapshot(directories, 'user', 'group-1', 'imported-group-chat', {
+            header: { chat_metadata: {}, user_name: 'unused', character_name: 'unused' },
+            messages: [{ name: 'User', mes: 'group hello' }],
+        });
+        expect(importedGroupChat).toBe('imported-group-chat');
+        expect(fs.existsSync(path.join(directories.groupChats, 'imported-group-chat.jsonl'))).toBe(true);
+
+        const groupMeta = JSON.parse(fs.readFileSync(path.join(directories.groups, 'group-1.json'), 'utf8'));
+        groupMeta.chats.push(importedGroupChat);
+        fs.writeFileSync(path.join(directories.groups, 'group-1.json'), JSON.stringify(groupMeta));
+
+        const groupLoaded = await getGroupChat(directories, 'user', { group_id: 'group-1', id: importedGroupChat });
+        expect(groupLoaded.some(line => line.mes === 'group hello')).toBe(true);
+
+        const groupSearch = await searchChats(directories, 'user', { group_id: 'group-1', query: '' });
+        expect(groupSearch.some(item => item.file_name === importedGroupChat)).toBe(true);
+
+        const groupHeader = { chat_metadata: { integrity: 'group-1' }, user_name: 'unused', character_name: 'unused' };
+        await saveGroupChat(directories, 'user', {
+            id: 'group-main',
+            chat: [groupHeader, { name: 'User', mes: 'group save', is_user: true }],
+        });
+        const groupInfo = await getGroupChatInfo(directories, 'user', { id: 'group-main' });
+        expect(groupInfo.file_id).toBe('group-main');
+        const groupExport = await exportChat(directories, 'user', {
+            is_group: true,
+            file: 'group-main.jsonl',
+            format: 'jsonl',
+        });
+        expect(groupExport.result).toContain('group save');
+
+        const nativeSnapshot = parseImportedJsonlSnapshot(
+            '{"user_name":"Alice","character_name":"unused"}\n{"name":"User","mes":"imported","is_user":true}',
+        );
+        await importCharacterSnapshot('user', 'Makima.png', 'native-import.jsonl', nativeSnapshot);
+        expect(fs.existsSync(path.join(directories.chats, 'Makima', 'native-import.jsonl'))).toBe(true);
+        expect(fs.existsSync(path.join(directories.chats, 'Makima.png'))).toBe(false);
+
+        expect(() => parseImportedJsonlSnapshot('not json')).toThrow(ChatValidationError);
+        expect(() => parseAndValidateJsonlSnapshot('{"user_name":"x"}\n{"name":"User","mes":"hi"}')).toThrow(ChatValidationError);
+
+        const uploadPath = path.join(tmpDir, 'temp-upload.jsonl');
+        fs.writeFileSync(uploadPath, 'bad');
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const unlinkSpy = jest.spyOn(fs.promises, 'unlink').mockRejectedValueOnce(
+            Object.assign(new Error('fail C:\\secret\\temp-upload.jsonl'), { code: 'EPERM' }),
+        );
+        await safeRemoveUpload(uploadPath);
+        expect(warnSpy.mock.calls[0][0]).toBe('Failed to remove temporary chat upload (EPERM)');
+        expect(String(warnSpy.mock.calls[0][0])).not.toContain('C:\\secret');
+        unlinkSpy.mockRestore();
+        warnSpy.mockRestore();
+
+        const { saveGroupChat: saveGroupChatFn } = await import('../src/endpoints/chats-service.js');
+        fs.writeFileSync(path.join(directories.groups, 'group-2.json'), JSON.stringify({
+            id: 'group-2',
+            chats: ['foreign-chat'],
+        }));
+        await expect(saveGroupChatFn(directories, 'user', {
+            group_id: 'group-1',
+            id: 'foreign-chat',
+            chat: [{ chat_metadata: {}, user_name: 'unused', character_name: 'unused' }],
+        })).rejects.toBeInstanceOf(ChatValidationError);
+
+        const readSpy = jest.spyOn(fs, 'readFileSync').mockImplementation(() => {
+            const error = new Error('EIO');
+            error.code = 'EIO';
+            throw error;
+        });
+        await expect(searchChats(directories, 'user', { group_id: 'group-1', query: '' }))
+            .rejects.toBeInstanceOf(ChatStorageUnavailableError);
+        readSpy.mockRestore();
+
+        await deleteGroupChat(directories, 'user', { id: importedGroupChat, group_id: 'group-1' });
+        expect(fs.existsSync(path.join(directories.groupChats, 'imported-group-chat.jsonl'))).toBe(false);
+
+        await deleteStandardChat('user', 'Makima.png', 'session-renamed.jsonl');
+        expect(fs.existsSync(path.join(directories.chats, 'Makima', 'session-renamed.jsonl'))).toBe(false);
+
+        await resetChatStoreForTests();
     });
 });

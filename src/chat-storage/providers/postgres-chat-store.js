@@ -471,7 +471,67 @@ export class PostgresChatStore extends ChatStore {
             return await withRetryingTransaction(this.pool, async (client) => {
                 const session = await this.#loadSession(client, ref, { forUpdate: true });
                 if (!session) {
-                    throw new ChatNotFoundError(`Chat not found: ${ref.chatId}`);
+                    if (options.createIfMissing !== true) {
+                        throw new ChatNotFoundError(`Chat not found: ${ref.chatId}`);
+                    }
+                    const insertResult = await client.query(
+                        `INSERT INTO chat_sessions (
+                            owner_handle, scope, scope_id, external_chat_id, metadata, integrity_token,
+                            version, message_count, next_sequence, last_message_at, created_at, updated_at
+                         ) VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $10)
+                         ON CONFLICT (owner_handle, scope, scope_id, external_chat_id) DO NOTHING
+                         RETURNING id, version`,
+                        [
+                            ref.handle,
+                            ref.scope,
+                            ref.scopeId,
+                            ref.chatId,
+                            JSON.stringify(snapshot.header),
+                            snapshot.header?.chat_metadata?.integrity ?? null,
+                            messages.length,
+                            messages.length,
+                            this.#resolveLastMessageAt(messages),
+                            now,
+                        ],
+                    );
+                    if (insertResult.rowCount === 1) {
+                        const created = insertResult.rows[0];
+                        await this.#insertMessages(client, created.id, messages, 0, now);
+                        return {
+                            header: structuredClone(snapshot.header),
+                            messages: messages.map(message => structuredClone(message)),
+                            integrityToken: snapshot.header?.chat_metadata?.integrity ?? null,
+                            version: String(created.version),
+                        };
+                    }
+                    const existingAfterRace = await this.#loadSession(client, ref, { forUpdate: true });
+                    if (!existingAfterRace) {
+                        throw new ChatConflictError('Concurrent create conflict while saving snapshot');
+                    }
+                    if (expectedVersion !== null && Number(existingAfterRace.version) !== expectedVersion) {
+                        throw new ChatConflictError('Version conflict while creating missing snapshot');
+                    }
+                    await client.query('DELETE FROM chat_messages WHERE chat_id = $1', [existingAfterRace.id]);
+                    await this.#insertMessages(client, existingAfterRace.id, messages, 0, now);
+                    const replaced = await client.query(
+                        `UPDATE chat_sessions
+                         SET metadata = $2,
+                             integrity_token = $3,
+                             message_count = $4,
+                             next_sequence = $5,
+                             last_message_at = $6,
+                             updated_at = $7,
+                             version = version + 1
+                         WHERE id = $1
+                         RETURNING version`,
+                        [existingAfterRace.id, JSON.stringify(snapshot.header), snapshot.header?.chat_metadata?.integrity ?? null, messages.length, messages.length, this.#resolveLastMessageAt(messages), now],
+                    );
+                    return {
+                        header: structuredClone(snapshot.header),
+                        messages: messages.map(message => structuredClone(message)),
+                        integrityToken: snapshot.header?.chat_metadata?.integrity ?? null,
+                        version: String(replaced.rows[0].version),
+                    };
                 }
                 if (expectedVersion !== null && Number(session.version) !== expectedVersion) {
                     throw new ChatConflictError('Version conflict while replacing snapshot');
@@ -576,14 +636,62 @@ export class PostgresChatStore extends ChatStore {
         this.#assertOpen();
         this.#assertScopeRef(ref);
         const query = String(options.query ?? '').trim();
+        const chatIds = Array.isArray(options.chatIds) ? options.chatIds.map(String) : null;
         if (!query) {
-            return { items: [], nextCursor: null };
+            if (ref.scope === 'group' && chatIds !== null) {
+                if (chatIds.length === 0) {
+                    return { items: [], nextCursor: null };
+                }
+                const limit = this.#normalizeLimit(options.limit);
+                const cursor = this.#decodeCursor(options.cursor);
+                const client = await this.#connectClient('search');
+                try {
+                    const result = await client.query(
+                        `SELECT external_chat_id, metadata, message_count, last_message_at, updated_at, id
+                         FROM chat_sessions
+                         WHERE owner_handle = $1
+                           AND scope = $2
+                           AND scope_id = $3
+                           AND deleted_at IS NULL
+                           AND external_chat_id = ANY($4::text[])
+                           AND ($5::timestamptz IS NULL OR (updated_at, id) < ($5::timestamptz, $6::uuid))
+                         ORDER BY updated_at DESC, id DESC
+                         LIMIT $7`,
+                        [
+                            ref.handle,
+                            ref.scope,
+                            ref.scopeId,
+                            chatIds,
+                            cursor?.updatedAt ?? null,
+                            cursor?.id ?? null,
+                            limit + 1,
+                        ],
+                    );
+                    const hasMore = result.rows.length > limit;
+                    const items = result.rows.slice(0, limit).map((row) => ({
+                        file_name: `${row.external_chat_id}.jsonl`,
+                        file_id: row.external_chat_id,
+                        chat_items: Number(row.message_count),
+                        last_mes: row.last_message_at?.toISOString?.() ?? row.updated_at?.toISOString?.() ?? new Date().toISOString(),
+                    }));
+                    return {
+                        items,
+                        nextCursor: hasMore && items.length > 0 ? this.#encodeCursor(result.rows[items.length - 1]) : null,
+                    };
+                } catch (error) {
+                    throw translatePostgresError(error, { operation: 'search' });
+                } finally {
+                    client.release();
+                }
+            }
+            return this.listChats(ref, { limit: options.limit, cursor: options.cursor });
         }
         const limit = this.#normalizeLimit(options.limit);
         const cursor = this.#decodeCursor(options.cursor);
         const client = await this.#connectClient('search');
         try {
-            const result = await client.query(
+            const groupFilterClause = chatIds ? 'AND s.external_chat_id = ANY($9::text[])' : '';
+            const sql =
                 `WITH matched AS (
                     SELECT DISTINCT s.id, s.external_chat_id, s.metadata, s.message_count, s.last_message_at, s.updated_at
                     FROM chat_sessions s
@@ -592,6 +700,7 @@ export class PostgresChatStore extends ChatStore {
                       AND s.scope = $2
                       AND s.scope_id = $3
                       AND s.deleted_at IS NULL
+                      ${groupFilterClause}
                       AND (
                         s.external_chat_id ILIKE $4
                         OR m.content_tsv @@ plainto_tsquery('simple', $5)
@@ -600,9 +709,12 @@ export class PostgresChatStore extends ChatStore {
                 SELECT * FROM matched
                 WHERE ($6::timestamptz IS NULL OR (updated_at, id) < ($6::timestamptz, $7::uuid))
                 ORDER BY updated_at DESC, id DESC
-                LIMIT $8`,
-                [ref.handle, ref.scope, ref.scopeId, `%${query}%`, query, cursor?.updatedAt ?? null, cursor?.id ?? null, limit + 1],
-            );
+                LIMIT $8`;
+            const params = [ref.handle, ref.scope, ref.scopeId, `%${query}%`, query, cursor?.updatedAt ?? null, cursor?.id ?? null, limit + 1];
+            if (chatIds) {
+                params.push(chatIds);
+            }
+            const result = await client.query(sql, params);
             const hasMore = result.rows.length > limit;
             const items = result.rows.slice(0, limit).map((row) => ({
                 file_name: `${row.external_chat_id}.jsonl`,

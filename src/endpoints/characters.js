@@ -21,7 +21,14 @@ import { readWorldInfoFile } from './worldinfo.js';
 import { invalidateThumbnail } from './thumbnails.js';
 import { importRisuSprites } from './sprites.js';
 import { getUserDirectories } from '../users.js';
-import { getChatInfo } from './chats.js';
+import {
+    getChatStore,
+    createChatScopeRef,
+    collectAllChatPages,
+    characterScopeIdFromAvatarUrl,
+    ChatStorageUnavailableError,
+    ChatValidationError,
+} from '../chat-storage/index.js';
 import { ByafParser } from '../byaf.js';
 import { CharXParser, persistCharXAssets } from '../charx.js';
 import cacheBuster from '../middleware/cacheBuster.js';
@@ -1498,37 +1505,26 @@ router.post('/chats', validateAvatarUrlMiddleware, async function (request, resp
     try {
         if (!request.body) return response.sendStatus(400);
 
-        const characterDirectory = (request.body.avatar_url).replace('.png', '');
-        const chatsDirectory = path.join(request.user.directories.chats, characterDirectory);
-
-        if (!fs.existsSync(chatsDirectory)) {
-            return response.send({ error: true });
-        }
-
-        const files = fs.readdirSync(chatsDirectory, { withFileTypes: true });
-        const jsonFiles = files.filter(file => file.isFile() && path.extname(file.name) === '.jsonl').map(file => file.name);
-
-        if (jsonFiles.length === 0) {
-            return response.send([]);
-        }
+        const characterDirectory = characterScopeIdFromAvatarUrl(request.body.avatar_url);
+        const scopeRef = createChatScopeRef(request.user.profile.handle, 'character', characterDirectory);
+        const store = getChatStore();
+        const allItems = await collectAllChatPages(cursor =>
+            store.listChats(scopeRef, { withMetadata: !!request.body.metadata, cursor, limit: 200 }),
+        );
 
         if (request.body.simple) {
-            return response.send(jsonFiles.map(file => ({ file_name: file, file_id: path.parse(file).name })));
+            return response.send(allItems.map(file => ({ file_name: file.file_name, file_id: file.file_id })));
         }
-
-        const jsonFilesPromise = jsonFiles.map((file) => {
-            const withMetadata = !!request.body.metadata;
-            const pathToFile = path.join(request.user.directories.chats, characterDirectory, file);
-            return getChatInfo(pathToFile, {}, withMetadata);
-        });
-
-        const chatData = (await Promise.allSettled(jsonFilesPromise)).filter(x => x.status === 'fulfilled').map(x => x.value);
-        const validFiles = chatData.filter(i => i.file_name);
-
-        return response.send(validFiles);
+        return response.send(allItems.filter(item => item.file_name));
     } catch (error) {
+        if (error instanceof ChatValidationError) {
+            return response.status(400).send({ error: true });
+        }
+        if (error instanceof ChatStorageUnavailableError) {
+            return response.status(503).send({ error: true });
+        }
         console.error(error);
-        return response.send({ error: true });
+        return response.status(500).send({ error: true });
     }
 });
 

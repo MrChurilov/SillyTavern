@@ -1,6 +1,6 @@
 # PostgreSQL Chat Storage Foundation
 
-PostgreSQL persistence now includes a production-oriented `PostgresChatStore` implementation, but the running application still uses `chatStorage.driver = jsonl` by default. PostgreSQL runtime activation is intentionally deferred until all remaining standard `/api/chats/*` filesystem routes are migrated to `ChatStore` to avoid split storage.
+PostgreSQL persistence now includes a production-oriented `PostgresChatStore` implementation, but the running application still uses `chatStorage.driver = jsonl` by default. **Runtime registration in `initChatStorage()` is deferred** until standard and group route integration tests pass against a live database (`TEST_DATABASE_URL`). Migration scripts, the JSONL importer, and provider unit/contract tests remain available without `DATABASE_URL` at normal server startup.
 
 ## Configuration
 

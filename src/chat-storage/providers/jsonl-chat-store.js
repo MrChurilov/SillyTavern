@@ -165,6 +165,21 @@ export class JsonlChatStore extends ChatStore {
             messages: snapshot.messages,
         });
 
+        try {
+            await runFs(
+                () => fs.promises.access(filePath),
+                `Cannot access chat file "${filePath}"`,
+            );
+        } catch (error) {
+            if (error instanceof ChatNotFoundError) {
+                if (options.createIfMissing === true) {
+                    return this.createChat(ref, snapshot.header, { ...options, initialMessages: snapshot.messages });
+                }
+                throw error;
+            }
+            throw error;
+        }
+
         await this.#saveLegacyArray(ref, legacy, backupName, directories, options);
         return this.#snapshotFromParts(snapshot.header, snapshot.messages);
     }
@@ -232,19 +247,14 @@ export class JsonlChatStore extends ChatStore {
             throw new ChatValidationError('Invalid character chat folder');
         }
 
-        let entries;
-        try {
-            entries = await runFs(
-                () => fs.promises.readdir(chatFolder, { withFileTypes: true }),
-                `Cannot list chats for "${ref.scopeId}"`,
-                { notFoundMessage: `Character chat folder not found: ${ref.scopeId}` },
-            );
-        } catch (error) {
-            if (error instanceof ChatNotFoundError) {
-                throw error;
-            }
-            throw error;
+        if (!fs.existsSync(chatFolder)) {
+            return { items: [], nextCursor: null };
         }
+
+        const entries = await runFs(
+            () => fs.promises.readdir(chatFolder, { withFileTypes: true }),
+            `Cannot list chats for "${ref.scopeId}"`,
+        );
 
         const jsonlFiles = entries
             .filter(entry => entry.isFile() && path.extname(entry.name) === '.jsonl')
@@ -266,6 +276,9 @@ export class JsonlChatStore extends ChatStore {
     async searchChats(ref, options = {}) {
         this.#assertScopeRef(ref);
         const query = options.query?.trim() ?? '';
+        if (!query && ref.scope !== 'group') {
+            return this.listChats(ref, options);
+        }
         const fragments = query ? query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
         /** @type {import('./jsonl-persistence.js').ChatMatchFunction | null} */
@@ -276,9 +289,26 @@ export class JsonlChatStore extends ChatStore {
             );
 
         if (ref.scope === 'group') {
-            const { filePath } = await this.#resolvePaths(ref);
-            const info = await getChatInfo(filePath, {}, false, matcher);
-            return { items: (info.file_name ? [info] : []), nextCursor: null };
+            const chatIds = Array.isArray(options.chatIds) ? options.chatIds.map(String) : [];
+            if (chatIds.length === 0) {
+                return { items: [], nextCursor: null };
+            }
+            const items = [];
+            for (const chatId of chatIds) {
+                const groupRef = { ...ref, chatId: String(chatId) };
+                try {
+                    const info = await this.getChatInfo(groupRef, { matcher });
+                    const hasMatch = info.match || matcher?.([chatId]) || !query;
+                    if (info.file_name && hasMatch) {
+                        items.push(info);
+                    }
+                } catch (error) {
+                    if (!(error instanceof ChatNotFoundError)) {
+                        throw error;
+                    }
+                }
+            }
+            return { items, nextCursor: null };
         }
 
         const listed = await this.listChats(ref, {});

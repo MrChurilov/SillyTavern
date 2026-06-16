@@ -51,6 +51,7 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
 /**
  * @typedef {object} ChatWriteOptions
  * @property {boolean} [force] Skip SillyTavern integrity check when supported (`chat_metadata.integrity`).
+ * @property {boolean} [createIfMissing] Create chat atomically on first saveSnapshot when missing.
  * @property {string} [idempotencyKey] Client-supplied idempotency token.
  * @property {string | number | null} [expectedVersion] Expected backend version for optimistic concurrency.
  * @property {object[]} [initialMessages] Messages written atomically with the header on `createChat`.
@@ -71,6 +72,7 @@ import { ChatStorageUnavailableError } from './chat-storage-errors.js';
  * @property {string} [scopeId] Scope identifier (character folder or group id).
  * @property {number} [limit] Page size for pagination-capable providers.
  * @property {string} [cursor] Opaque pagination cursor.
+ * @property {string[]} [chatIds] Authoritative group chat ids for group-scope search.
  */
 
 /**
@@ -105,6 +107,14 @@ export function createCharacterChatRef(handle, scopeId, chatId) {
 }
 
 /**
+ * @param {string} avatarUrl
+ * @returns {string}
+ */
+export function characterScopeIdFromAvatarUrl(avatarUrl) {
+    return String(avatarUrl ?? '').replace(/\.png$/i, '');
+}
+
+/**
  * @param {string} handle
  * @param {ChatScope} scope
  * @param {string} scopeId
@@ -116,11 +126,12 @@ export function createChatScopeRef(handle, scope, scopeId) {
 
 /**
  * @param {string} handle
+ * @param {string} groupId Group metadata id.
  * @param {string} chatId Group chat id (basename without `.jsonl`).
  * @returns {ChatRef}
  */
-export function createGroupChatRef(handle, chatId) {
-    return { handle, scope: 'group', scopeId: chatId, chatId };
+export function createGroupChatRef(handle, groupId, chatId) {
+    return { handle, scope: 'group', scopeId: groupId, chatId };
 }
 
 /**

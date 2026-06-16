@@ -454,14 +454,7 @@ export async function createHeadlessCharacterChatUnlocked(directories, character
     }
 
     const scopeRef = buildHeadlessCharacterScopeRef(handle, characterId);
-    let listed = [];
-    try {
-        listed = await getChatStore().listChats(scopeRef);
-    } catch (error) {
-        if (!(error instanceof ChatNotFoundError)) {
-            throw error;
-        }
-    }
+    const listed = extractPageItems(await getChatStore().listChats(scopeRef));
     const existingChatIds = new Set(listed.map(entry => entry.file_id).filter(Boolean));
 
     const chatBasename = `${titlePrefix} - ${humanizedDateTime()}`;

@@ -36,7 +36,7 @@ The JSONL provider preserves existing behavior:
 
 PostgreSQL foundation (schema, migrations, JSONL import) plus `PostgresChatStore` is implemented under `src/chat-storage/postgres/` and `src/chat-storage/providers/postgres-chat-store.js`. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
 
-The application still uses **`chatStorage.driver = jsonl`**. PostgreSQL is currently used by migration/import commands and tests, but runtime activation is deferred to prevent split storage while legacy standard routes still write JSONL directly.
+**Runtime activation is deferred.** `initChatStorage()` registers only `jsonl`. Setting `chatStorage.driver` to `postgres` fails at startup until a separate activation step wires standard/group routes against a live database and passes integration tests. Migration scripts, the JSONL importer, and provider unit/contract tests remain available without `DATABASE_URL` at normal server startup.
 
 Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
 
