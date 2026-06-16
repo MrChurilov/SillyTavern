@@ -34,11 +34,26 @@ The JSONL provider preserves existing behavior:
 
 ## Future: PostgreSQL
 
-PostgreSQL will be added as another `ChatStore` implementation registered alongside JSONL. Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
+PostgreSQL foundation (schema, migrations, JSONL import) is implemented under `src/chat-storage/postgres/`. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
+
+The application still uses **`chatStorage.driver = jsonl`**. PostgreSQL is used only by migration/import commands and integration tests. A future step will add `PostgresChatStore` and allow selecting `postgres` as the active driver.
+
+Switching storage will happen through an **explicit JSONL-to-PostgreSQL migration** (export → import → verify → config change), **not** dual-write or runtime fallback.
 
 **Import/export compatibility with JSONL must remain available** after PostgreSQL is introduced so chats can be moved between backends and archived.
 
-Do not add database dependencies or placeholder drivers until implementation begins.
+### Example migration workflow
+
+1. Stop chat writes or put the service into maintenance mode.
+2. Back up the JSONL data directory.
+3. Apply PostgreSQL migrations: `npm run chat-storage:migrate`
+4. Run dry-run import: `npm run chat-storage:import-jsonl -- --dry-run --data-root <path> --handle <handle>`
+5. Review the generated report.
+6. Run apply import: `npm run chat-storage:import-jsonl -- --apply ...`
+7. Verify counts and checksums in PostgreSQL.
+8. Keep JSONL as the active provider until `PostgresChatStore` is implemented and tested.
+
+Do not delete JSONL after import.
 
 ## Configuration
 
@@ -52,8 +67,15 @@ Future:
 ```yaml
 chatStorage:
   driver: postgres
-  connectionString: ${DATABASE_URL}
+  postgres:
+    connectionString: ${DATABASE_URL}
+    pool:
+      max: 10
+      connectionTimeoutMillis: 10000
+      idleTimeoutMillis: 30000
 ```
+
+`DATABASE_URL` is also accepted directly. See [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md).
 
 ## Error handling
 
@@ -137,9 +159,12 @@ Legacy helpers `trySaveChat`, `getChatData`, and `getChatInfo` remain exported f
 ```bash
 npm run test:unit --prefix tests -- chat-storage.test.js --runInBand
 npm run test:unit --prefix tests -- headless-chat-storage.test.js --runInBand
+npm run test:unit --prefix tests -- jsonl-postgres-import.test.js --runInBand
+TEST_DATABASE_URL=postgres://... npm run test:unit --prefix tests -- postgres-chat-storage.integration.test.js --runInBand
 ```
 
 ## Related documents
 
 - [`docs/chat-storage-audit.md`](./chat-storage-audit.md)
+- [`docs/chat-storage-postgres.md`](./chat-storage-postgres.md)
 - [`docs/headless/STORAGE_TRACE.md`](./headless/STORAGE_TRACE.md)

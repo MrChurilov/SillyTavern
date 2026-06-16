@@ -19,6 +19,7 @@ public/scripts/extensions/third-party/
 public/stats.json
 /uploads/
 *.jsonl
+!tests/fixtures/chat-storage-postgres/**/*.jsonl
 /config.conf
 /config.yaml
 /config.conf.bak

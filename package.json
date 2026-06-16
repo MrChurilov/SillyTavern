@@ -75,6 +75,7 @@
         "node-fetch": "^3.3.2",
         "node-persist": "^4.0.4",
         "open": "^10.2.0",
+        "pg": "^8.21.0",
         "png-chunk-text": "^1.0.0",
         "png-chunks-extract": "^1.0.0",
         "proxy-agent": "^6.5.0",
@@ -128,7 +129,9 @@
         "lint": "eslint \"src/**/*.js\" \"public/**/*.js\" ./*.js",
         "lint:fix": "eslint \"src/**/*.js\" \"public/**/*.js\" ./*.js --fix",
         "plugins:update": "node plugins update",
-        "plugins:install": "node plugins install"
+        "plugins:install": "node plugins install",
+        "chat-storage:migrate": "node scripts/chat-storage-migrate.mjs",
+        "chat-storage:import-jsonl": "node scripts/import-jsonl-chats-to-postgres.mjs"
     },
     "bin": {
         "sillytavern": "./src/server-global.js"
