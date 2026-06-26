@@ -1,0 +1,1445 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
+
+info:
+  title: SillyTavern Headless API
+  version: "1.0.0"
+  description: |
+    # Headless API SillyTavern
+
+    Машиночитаемый контракт REST API для работы с персонажами и чатами SillyTavern без веб-интерфейса.
+
+    **Источник истины:** исходный код `src/endpoints/headless/` и подключение в `src/server-startup.js` (`app.use('/api/headless', headlessRouter)`).
+
+    ## Область применения
+
+    - Чтение нормализованных карточек персонажей (PNG).
+    - Создание, листинг и загрузка чатов.
+    - Добавление пользовательских сообщений.
+    - Упрощённая сборка промпта (`simple-headless-v1`).
+    - Вызов внешнего LLM-провайдера в формате OpenAI-compatible (`/chat/completions`).
+
+    **Не входит в контракт:** переименование и удаление чатов, групповые чаты, API key auth (`HEADLESS_API_KEY` не реализован).
+
+    ## Базовый URL
+
+    По умолчанию сервер слушает `http://127.0.0.1:8000`. Все пути ниже относительны к корню сервера.
+
+    ## Аутентификация и CSRF
+
+    Маршруты подключены **после** middleware `requireLoginMiddleware` (`src/server-main.js`).
+
+    | Режим | Поведение |
+    |-------|-----------|
+    | `enableUserAccounts: false` | Запросы выполняются от имени `default-user` без логина |
+    | Мультипользовательский режим | Требуется cookie-сессия после логина; без `req.user` → HTTP 403 |
+
+    Для **POST**-запросов при включённой CSRF-защите (по умолчанию) обязателен заголовок `X-CSRF-Token`, полученный из `GET /csrf-token`.
+    Исключений для `/api/headless/*` в коде нет.
+
+    Для автоматизации без CSRF сервер запускают с `--disableCsrf` (`npm run start:no-csrf`).
+
+    ## Идентификаторы
+
+    ### characterId
+
+    Имя PNG-файла аватара, например `Seraphina.png`. Должно заканчиваться на `.png`.
+    Допускается URL-encoding в сегменте пути. Запрещены `/`, `\`, `..`.
+
+    ### chatId
+
+    Внешний идентификатор чата: **base64url** от JSON:
+
+    ```json
+    {"characterId":"Seraphina.png","chatFile":"Title - 2026-05-25@15h00m00s000ms.jsonl"}
+    ```
+
+    Допускается дополнительное URL-кодирование в пути. Функции: `encodeChatId` / `decodeChatId` (`src/endpoints/headless/chats.js`).
+
+    ## Хранение данных
+
+    Операции чтения/записи идут через `getChatStore()` (`ChatStore`). Активный драйвер задаётся `chatStorage.driver` в конфигурации:
+
+    - `jsonl` — по умолчанию;
+    - `mongo` — при явной настройке;
+    - `postgres` — реализован, но runtime activation отложен в текущей ветке.
+
+    HTTP-контракт headless **не зависит** от драйвера. Поле `version` хранилища в ответах API **не экспонируется**.
+
+    ## Провайдер LLM (серверные env)
+
+    Если в теле запроса отсутствует `provider`, используются переменные окружения процесса сервера:
+
+    | Переменная | Обязательность |
+    |------------|----------------|
+    | `HEADLESS_PROVIDER_BASE_URL` | Да (вместе с MODEL) |
+    | `HEADLESS_PROVIDER_MODEL` | Да (вместе с BASE_URL) |
+    | `HEADLESS_PROVIDER_TYPE` | Нет (по умолчанию `openai-compatible`) |
+    | `HEADLESS_PROVIDER_API_KEY` | Нет |
+
+    `apiKey` никогда не возвращается в ответах API.
+  contact:
+    name: SillyTavern Headless API
+  license:
+    name: AGPL-3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+
+servers:
+  - url: http://127.0.0.1:8000
+    description: Локальный сервер по умолчанию
+
+tags:
+  - name: Система
+    description: Проверка доступности и статус провайдера LLM
+  - name: Персонажи
+    description: Чтение карточек персонажей
+  - name: Чаты
+    description: Создание, листинг и загрузка чатов
+  - name: Сообщения
+    description: Добавление пользовательских сообщений
+  - name: Промпт
+    description: Отладочная сборка промпта без LLM
+  - name: Генерация
+    description: Вызов LLM (dry-run, синхронно, SSE-поток)
+
+security:
+  - sessionCookie: []
+    csrfToken: []
+
+paths:
+  /api/headless/health:
+    get:
+      operationId: getHealth
+      tags: [Система]
+      summary: Проверка доступности headless-режима
+      description: |
+        Не требует CSRF (GET). Не обращается к хранилищу и LLM.
+        Реализация: `router.get('/health')` в `src/endpoints/headless/index.js`.
+      security: []
+      responses:
+        "200":
+          description: Сервис доступен
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              examples:
+                ok:
+                  value:
+                    ok: true
+                    mode: headless
+
+  /api/headless/provider/status:
+    get:
+      operationId: getProviderStatus
+      tags: [Система]
+      summary: Статус конфигурации LLM-провайдера из env
+      description: |
+        Только чтение переменных окружения `HEADLESS_PROVIDER_*`. Сетевых вызовов к LLM нет.
+        `apiKey` не возвращается (только флаг `hasApiKey`).
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Статус прочитан
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ProviderStatusConfiguredResponse"
+                  - $ref: "#/components/schemas/ProviderStatusNotConfiguredResponse"
+              examples:
+                configured:
+                  value:
+                    ok: true
+                    configured: true
+                    provider:
+                      type: openai-compatible
+                      baseUrl: http://127.0.0.1:1234/v1
+                      model: local-model
+                      hasApiKey: false
+                notConfigured:
+                  value:
+                    ok: true
+                    configured: false
+                    provider: null
+                    missing:
+                      - HEADLESS_PROVIDER_BASE_URL
+                      - HEADLESS_PROVIDER_MODEL
+        "500":
+          $ref: "#/components/responses/InternalError"
+          description: Ошибка чтения статуса (`Failed to read provider status`)
+
+  /api/headless/characters:
+    get:
+      operationId: listCharacters
+      tags: [Персонажи]
+      summary: Список персонажей текущего пользователя
+      description: |
+        Сканирует каталог `directories.characters`, обрабатывает PNG через `processCharacter`.
+        Только чтение.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Список персонажей
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CharacterListResponse"
+        "500":
+          description: Ошибка листинга
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                ok: false
+                error: Failed to list characters
+
+  /api/headless/characters/{characterId}:
+    get:
+      operationId: getCharacter
+      tags: [Персонажи]
+      summary: Одна карточка персонажа
+      parameters:
+        - $ref: "#/components/parameters/characterId"
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Персонаж найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CharacterResponse"
+        "400":
+          $ref: "#/components/responses/InvalidCharacterId"
+        "404":
+          $ref: "#/components/responses/CharacterNotFound"
+        "500":
+          description: Ошибка загрузки
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                ok: false
+                error: Failed to load character
+
+  /api/headless/characters/{characterId}/chats:
+    get:
+      operationId: listCharacterChats
+      tags: [Чаты]
+      summary: Список чатов персонажа
+      description: |
+        Только чтение. Чаты сортируются по `lastModified` по убыванию.
+        Пустая папка при существующем персонаже → `chats: []`.
+      parameters:
+        - $ref: "#/components/parameters/characterId"
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Список чатов
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidCharacterId"
+        "404":
+          $ref: "#/components/responses/CharacterNotFound"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка хранилища: Failed to list chats"
+
+    post:
+      operationId: createCharacterChat
+      tags: [Чаты]
+      summary: Создать новый чат
+      description: |
+        Создаёт чат через `ChatStore.createChat` с заголовком SillyTavern и опциональным `first_mes`.
+        Имя файла: `{title} - {humanizedDateTime()}.jsonl` с дедупликацией.
+        Поле `chat` на PNG-карточке персонажа **не обновляется**.
+        Сериализация записи — блокировка на уровне персонажа (`withHeadlessLock`).
+      parameters:
+        - $ref: "#/components/parameters/characterId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateChatRequest"
+            examples:
+              withTitle:
+                value:
+                  title: Headless test
+              empty:
+                value: {}
+      responses:
+        "201":
+          description: Чат создан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateChatResponse"
+        "400":
+          $ref: "#/components/responses/InvalidCharacterId"
+        "404":
+          $ref: "#/components/responses/CharacterNotFound"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка хранилища: Failed to create chat"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/headless/chats/{chatId}:
+    get:
+      operationId: getChat
+      tags: [Чаты]
+      summary: Загрузить чат по внешнему chatId
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Чат загружен
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetChatResponse"
+        "400":
+          $ref: "#/components/responses/InvalidChatId"
+        "404":
+          description: Персонаж или чат не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                characterNotFound:
+                  value:
+                    ok: false
+                    error: Character not found
+                chatNotFound:
+                  value:
+                    ok: false
+                    error: Chat not found
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка хранилища: Failed to load chat"
+
+  /api/headless/chats/{chatId}/messages:
+    post:
+      operationId: appendMessage
+      tags: [Сообщения]
+      summary: Добавить сообщение пользователя
+      description: |
+        Только сохранение, без вызова LLM.
+        `message` должна быть непустой строкой после `.trim()`; в файл записывается исходное значение без обрезки.
+        Имя пользователя: `metadata.user_name` (если не `unused`), иначе `req.user.profile.name`, иначе `"User"`.
+        Блокировка: `withHeadlessLock` на `chatId`.
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppendMessageRequest"
+            example:
+              message: Yes, I can follow orders.
+      responses:
+        "200":
+          description: Сообщение добавлено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppendMessageResponse"
+        "400":
+          description: Невалидный chatId или message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidChatId:
+                  value:
+                    ok: false
+                    error: Invalid chat id
+                messageRequired:
+                  value:
+                    ok: false
+                    error: Message is required
+        "404":
+          description: Персонаж или чат не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка хранилища: Failed to append message"
+
+  /api/headless/chats/{chatId}/debug-prompt:
+    post:
+      operationId: debugPrompt
+      tags: [Промпт]
+      summary: Собрать промпт без LLM и без записи на диск
+      description: |
+        Режим `simple-headless-v1`. Опциональное поле `message` добавляется в промпт как несохранённый user-turn.
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OptionalMessageRequest"
+      responses:
+        "200":
+          description: Промпт собран
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DebugPromptResponse"
+        "400":
+          $ref: "#/components/responses/InvalidChatId"
+        "404":
+          description: Персонаж или чат не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка хранилища: Failed to build prompt"
+
+  /api/headless/chats/{chatId}/generate-dry-run:
+    post:
+      operationId: generateDryRun
+      tags: [Генерация]
+      summary: Вызов LLM без сохранения сообщений
+      description: |
+        Загружает чат, строит промпт, вызывает `POST {baseUrl}/chat/completions` с `stream: false`.
+        Сообщения на диск **не** записываются.
+        Блокировка чата **не** используется.
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerationRequest"
+      responses:
+        "200":
+          description: Ответ LLM получен
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateDryRunResponse"
+        "400":
+          description: Невалидный chatId или provider
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidProvider:
+                  value:
+                    ok: false
+                    error: Invalid provider config
+        "404":
+          description: Персонаж или чат не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ProviderError"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка: Generation failed"
+
+  /api/headless/chats/{chatId}/generate:
+    post:
+      operationId: generate
+      tags: [Генерация]
+      summary: Синхронная генерация с сохранением ответа ассистента
+      description: |
+        1. Если ключ `message` **присутствует** в JSON (`Object.hasOwn`) — сохраняет user-сообщение (должно быть непустым после trim).
+        2. Если ключ `message` **отсутствует** — использует текущую историю.
+        3. Вызывает LLM (`stream: false`).
+        4. Сохраняет ответ ассистента.
+
+        При ошибке LLM после сохранения user-сообщения user-строка **остаётся** в чате.
+        Блокировка: `withHeadlessLock` на `chatId`.
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerationRequest"
+      responses:
+        "200":
+          description: Генерация завершена, ответ сохранён
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+        "400":
+          description: Невалидные параметры
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Персонаж или чат не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ProviderError"
+        "500":
+          $ref: "#/components/responses/StorageError"
+          description: "Ошибка: Generation failed"
+
+  /api/headless/chats/{chatId}/generate-stream:
+    post:
+      operationId: generateStream
+      tags: [Генерация]
+      summary: Потоковая генерация (SSE) с сохранением после завершения потока
+      description: |
+        Семантика тела запроса и сохранения user-сообщения — как у `generate`.
+
+        **До начала SSE** ошибки возвращаются обычным JSON (400/404/500).
+
+        **После начала SSE** (`Content-Type: text/event-stream`):
+        - `event: meta` → `{"ok":true,"stream":true,"saved":false}`
+        - `event: token` → `{"content":"<delta>"}`
+        - `event: done` → `{"ok":true,"saved":true,"assistantMessage":{...},"chat":{...}}`
+        - `event: error` → `{"ok":false,"error":"..."}`
+
+        Ответ ассистента сохраняется **только после** успешного завершения потока провайдера.
+        При обрыве соединения частичный ответ **не** сохраняется.
+      parameters:
+        - $ref: "#/components/parameters/chatId"
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerationRequest"
+      responses:
+        "200":
+          description: Поток SSE
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Последовательность SSE-событий. Каждое событие:
+                  ```
+                  event: <имя>
+                  data: <JSON>
+                  ```
+              examples:
+                stream:
+                  summary: Пример последовательности событий
+                  value: |
+                    event: meta
+                    data: {"ok":true,"stream":true,"saved":false}
+
+                    event: token
+                    data: {"content":"Hello"}
+
+                    event: done
+                    data: {"ok":true,"saved":true,"assistantMessage":{"role":"assistant","name":"Seraphina","content":"Hello world","sendDate":"2026-05-25T16:00:05.000Z"},"chat":{}}
+        "400":
+          description: JSON-ошибка до начала SSE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: JSON-ошибка до начала SSE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: JSON-ошибка до начала SSE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /csrf-token:
+    get:
+      operationId: getCsrfToken
+      tags: [Система]
+      summary: Получить CSRF-токен для POST-запросов
+      description: |
+        Вспомогательный эндпоинт SillyTavern (`src/server-main.js`), не входящий в headless-router,
+        но необходимый клиенту при включённой CSRF-защите.
+        Требует cookie-сессию. Ответ: `{ "token": "<строка>" }`.
+        При `--disableCsrf` возвращает `{ "token": "disabled" }`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Токен выдан
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: |
+        Cookie-сессия SillyTavern (`cookie-session`).
+        В режиме без учётных записей middleware `setUserDataMiddleware` всегда выставляет пользователя `default-user`.
+        В мультипользовательском режиме без валидной сессии → HTTP 403 на всех `/api/*` маршрутах после `requireLoginMiddleware`.
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: |
+        Обязателен для всех POST-запросов headless API при включённой CSRF-защите.
+        Получить: `GET /csrf-token` с той же cookie-сессией.
+
+  parameters:
+    characterId:
+      name: characterId
+      in: path
+      required: true
+      description: |
+        Имя PNG-файла аватара (например `Seraphina.png`).
+        URL-encode при пробелах и спецсимволах.
+      schema:
+        type: string
+        pattern: '^.+\.png$'
+        examples:
+          - Seraphina.png
+          - My%20Character.png
+    chatId:
+      name: chatId
+      in: path
+      required: true
+      description: |
+        Внешний идентификатор чата (base64url JSON `{characterId, chatFile}`).
+        Может быть URL-encoded.
+      schema:
+        type: string
+        examples:
+          - eyJjaGFyYWN0ZXJJZCI6IlNlcmFwaGluYS5wbmciLCJjaGF0RmlsZSI6IkhlYWRsZXNzIHRlc3QgLSAyMDI2LTA1LTI1QDE1aDAwMDAwczAwMG1zLmpzb25sIn0
+
+  responses:
+    InvalidCharacterId:
+      description: Невалидный characterId
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            ok: false
+            error: Invalid character id
+    CharacterNotFound:
+      description: PNG персонажа отсутствует или карточка нечитаема
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            ok: false
+            error: Character not found
+    InvalidChatId:
+      description: Невалидный или нераскодируемый chatId
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            ok: false
+            error: Invalid chat id
+    ProviderError:
+      description: Ошибка HTTP/парсинга ответа LLM-провайдера
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            ok: false
+            error: LLM provider request failed
+    StorageError:
+      description: Ошибка слоя хранилища (текст из `defaultMessage` обработчика)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ConflictError:
+      description: Конфликт записи (ChatAlreadyExistsError, ChatConflictError, ChatDuplicateRequestError)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: Хранилище недоступно (ChatStorageUnavailableError)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: string
+          description: Краткое сообщение об ошибке на английском (как в коде)
+
+    HealthResponse:
+      type: object
+      required: [ok, mode]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        mode:
+          type: string
+          const: headless
+
+    ProviderInfoPublic:
+      type: object
+      required: [type, baseUrl, model, hasApiKey]
+      properties:
+        type:
+          type: string
+          enum: [openai-compatible]
+        baseUrl:
+          type: string
+          format: uri
+        model:
+          type: string
+        hasApiKey:
+          type: boolean
+          description: Признак наличия ключа в env; сам ключ не возвращается
+
+    ProviderStatusConfiguredResponse:
+      type: object
+      required: [ok, configured, provider]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        configured:
+          type: boolean
+          const: true
+        provider:
+          $ref: "#/components/schemas/ProviderInfoPublic"
+
+    ProviderStatusNotConfiguredResponse:
+      type: object
+      required: [ok, configured, provider, missing]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        configured:
+          type: boolean
+          const: false
+        provider:
+          type: "null"
+        missing:
+          type: array
+          items:
+            type: string
+            enum:
+              - HEADLESS_PROVIDER_BASE_URL
+              - HEADLESS_PROVIDER_MODEL
+
+    Character:
+      type: object
+      required:
+        - id
+        - name
+        - avatar
+        - description
+        - personality
+        - scenario
+        - first_mes
+        - mes_example
+        - tags
+      properties:
+        id:
+          type: string
+          description: PNG-имя файла (стабильный id аватара)
+          examples: [Seraphina.png]
+        name:
+          type: string
+        avatar:
+          type: string
+          description: Обычно совпадает с `id`
+        description:
+          type: string
+        personality:
+          type: string
+        scenario:
+          type: string
+        first_mes:
+          type: string
+          description: Первое сообщение персонажа (сырой текст карточки, без regex UI)
+        mes_example:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+
+    CharacterListResponse:
+      type: object
+      required: [ok, characters]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        characters:
+          type: array
+          items:
+            $ref: "#/components/schemas/Character"
+
+    CharacterResponse:
+      type: object
+      required: [ok, character]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        character:
+          $ref: "#/components/schemas/Character"
+
+    ChatSummary:
+      type: object
+      required: [id, fileName, title, messageCount, lastModified]
+      properties:
+        id:
+          type: string
+          description: Внешний chatId (base64url)
+        fileName:
+          type: string
+          description: Имя `.jsonl` файла
+          examples: ["Seraphina - 2026-05-20@19h59m05s790ms.jsonl"]
+        title:
+          type: string
+          description: Basename файла без `.jsonl`
+        messageCount:
+          type: integer
+          minimum: 0
+          description: Количество сообщений без учёта строки заголовка (line 0)
+        lastModified:
+          type: string
+          format: date-time
+          description: ISO-8601 из поля `last_mes` листинга
+
+    ChatListResponse:
+      type: object
+      required: [ok, characterId, chats]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        characterId:
+          type: string
+        chats:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatSummary"
+
+    ChatMetadata:
+      type: object
+      description: |
+        JSONL line 0 (заголовок чата SillyTavern).
+        При создании через headless содержит `chat_metadata.integrity` (UUID), `tainted: true`,
+        `user_name` и `character_name` со значением `"unused"`.
+      properties:
+        chat_metadata:
+          type: object
+          properties:
+            integrity:
+              type: string
+              format: uuid
+            tainted:
+              type: boolean
+            note_prompt:
+              type: string
+            note_interval:
+              type: integer
+            note_position:
+              type: integer
+            note_depth:
+              type: integer
+            note_role:
+              type: integer
+            timedWorldInfo:
+              type: object
+              properties:
+                sticky:
+                  type: object
+                cooldown:
+                  type: object
+          additionalProperties: true
+        user_name:
+          type: string
+        character_name:
+          type: string
+      additionalProperties: true
+
+    MessageRole:
+      type: string
+      enum: [user, assistant, system]
+
+    RawMessage:
+      type: object
+      description: Исходный объект сообщения SillyTavern (JSONL line)
+      properties:
+        name:
+          type: string
+        is_user:
+          type: boolean
+        is_system:
+          type: boolean
+        send_date:
+          type: string
+        mes:
+          type: string
+        extra:
+          type: object
+        swipes:
+          type: array
+          items:
+            type: string
+        swipe_id:
+          type: integer
+        swipe_info:
+          type: array
+          items:
+            type: object
+        gen_started:
+          type: string
+        gen_finished:
+          type: string
+        title:
+          type: string
+      additionalProperties: true
+
+    HeadlessMessage:
+      type: object
+      required: [role, name, content, sendDate]
+      properties:
+        role:
+          $ref: "#/components/schemas/MessageRole"
+        name:
+          type: string
+        content:
+          type: string
+          description: Текст из поля `mes`
+        sendDate:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: integer
+              description: Unix timestamp в миллисекундах (как хранится в legacy JSONL)
+        raw:
+          $ref: "#/components/schemas/RawMessage"
+          description: |
+            Присутствует в `chat.messages` при GET и create.
+            Отсутствует в одиночных полях `message` / `assistantMessage` ответов append/generate.
+
+    HeadlessMessageResponse:
+      type: object
+      required: [role, name, content, sendDate]
+      properties:
+        role:
+          $ref: "#/components/schemas/MessageRole"
+        name:
+          type: string
+        content:
+          type: string
+        sendDate:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: integer
+
+    Chat:
+      type: object
+      required: [id, characterId, fileName, title, metadata, messages]
+      properties:
+        id:
+          type: string
+          description: Внешний chatId
+        characterId:
+          type: string
+        fileName:
+          type: string
+        title:
+          type: string
+        metadata:
+          $ref: "#/components/schemas/ChatMetadata"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeadlessMessage"
+
+    GetChatResponse:
+      type: object
+      required: [ok, chat]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        chat:
+          $ref: "#/components/schemas/Chat"
+
+    CreateChatRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          description: |
+            Префикс имени файла. Если пусто — имя персонажа или basename PNG.
+            Санитизируется через `sanitize-filename`.
+
+    CreateChatResponse:
+      type: object
+      required: [ok, chat]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        chat:
+          $ref: "#/components/schemas/Chat"
+
+    AppendMessageRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: Непустая после trim; сохраняется без обрезки
+
+    AppendMessageResponse:
+      type: object
+      required: [ok, message, chat]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        message:
+          $ref: "#/components/schemas/HeadlessMessageResponse"
+        chat:
+          $ref: "#/components/schemas/Chat"
+
+    OptionalMessageRequest:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Если непустое после trim — добавляется в промпт без сохранения
+
+    PromptMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          $ref: "#/components/schemas/MessageRole"
+        content:
+          type: string
+
+    PromptDebugInfo:
+      type: object
+      required:
+        - characterId
+        - chatId
+        - messageCount
+        - hasUnsavedLatestMessage
+        - limitations
+      properties:
+        characterId:
+          type: string
+        chatId:
+          type: string
+        messageCount:
+          type: integer
+          minimum: 0
+        hasUnsavedLatestMessage:
+          type: boolean
+        limitations:
+          type: array
+          items:
+            type: string
+          examples:
+            - - simple server-side prompt builder
+              - does not match full SillyTavern UI PromptManager yet
+              - world info not applied
+              - memory not applied
+              - regex/macros not applied
+
+    DebugPromptResponse:
+      type: object
+      required: [ok, prompt, debug]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        prompt:
+          type: object
+          required: [mode, messages]
+          properties:
+            mode:
+              type: string
+              const: simple-headless-v1
+            messages:
+              type: array
+              items:
+                $ref: "#/components/schemas/PromptMessage"
+        debug:
+          $ref: "#/components/schemas/PromptDebugInfo"
+
+    ProviderRequest:
+      type: object
+      required: [type, baseUrl, model]
+      properties:
+        type:
+          type: string
+          enum: [openai-compatible]
+          description: Единственный поддерживаемый тип
+        baseUrl:
+          type: string
+          format: uri
+          description: |
+            Корень API (http/https). Trailing slash обрезается.
+            Запрос LLM: `{baseUrl}/chat/completions`
+        model:
+          type: string
+        apiKey:
+          type: string
+          description: |
+            Опционально. Bearer-токен; пустая строка допустима для локальных серверов.
+            Не возвращается в ответах API.
+
+    GenerationSettings:
+      type: object
+      properties:
+        temperature:
+          type: number
+          default: 0.9
+        top_p:
+          type: number
+          default: 0.9
+        max_tokens:
+          type: integer
+          minimum: 1
+          default: 512
+        stream:
+          type: boolean
+          description: |
+            Игнорируется сервером в теле запроса; всегда нормализуется в `false`
+            (кроме внутреннего stream-вызова в generate-stream).
+
+    GenerationSettingsResponse:
+      type: object
+      required: [temperature, top_p, max_tokens]
+      properties:
+        temperature:
+          type: number
+        top_p:
+          type: number
+        max_tokens:
+          type: integer
+
+    ProviderResponsePublic:
+      type: object
+      required: [type, baseUrl, model]
+      properties:
+        type:
+          type: string
+          enum: [openai-compatible]
+        baseUrl:
+          type: string
+        model:
+          type: string
+
+    GenerationRequest:
+      type: object
+      properties:
+        message:
+          type: string
+          description: |
+            Для `generate` / `generate-stream`: если ключ присутствует — обязателен непустой после trim и сохраняется.
+            Для `generate-dry-run` / `debug-prompt`: опциональный несохранённый user-turn.
+        provider:
+          $ref: "#/components/schemas/ProviderRequest"
+        settings:
+          $ref: "#/components/schemas/GenerationSettings"
+
+    LlmReply:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          const: assistant
+        content:
+          type: string
+
+    GenerateDryRunResponse:
+      type: object
+      required: [ok, reply, prompt, settings, provider, debug]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        reply:
+          $ref: "#/components/schemas/LlmReply"
+        prompt:
+          type: object
+          required: [mode, messageCount]
+          properties:
+            mode:
+              type: string
+              const: simple-headless-v1
+            messageCount:
+              type: integer
+        settings:
+          $ref: "#/components/schemas/GenerationSettingsResponse"
+        provider:
+          $ref: "#/components/schemas/ProviderResponsePublic"
+        debug:
+          type: object
+          required: [dryRun, saved, stream, limitations]
+          properties:
+            dryRun:
+              type: boolean
+              const: true
+            saved:
+              type: boolean
+              const: false
+            stream:
+              type: boolean
+              const: false
+            limitations:
+              type: array
+              items:
+                type: string
+
+    GenerateDebugInfo:
+      type: object
+      required: [saved, stream, promptMode, limitations]
+      properties:
+        saved:
+          type: boolean
+          const: true
+        stream:
+          type: boolean
+          const: false
+        promptMode:
+          type: string
+          const: simple-headless-v1
+        limitations:
+          type: array
+          items:
+            type: string
+
+    GenerateResponse:
+      type: object
+      required:
+        - ok
+        - userMessage
+        - assistantMessage
+        - chat
+        - provider
+        - settings
+        - debug
+      properties:
+        ok:
+          type: boolean
+          const: true
+        userMessage:
+          oneOf:
+            - $ref: "#/components/schemas/HeadlessMessageResponse"
+            - type: "null"
+          description: "null, если ключ message отсутствовал в запросе"
+        assistantMessage:
+          $ref: "#/components/schemas/HeadlessMessageResponse"
+        chat:
+          $ref: "#/components/schemas/Chat"
+        provider:
+          $ref: "#/components/schemas/ProviderResponsePublic"
+        settings:
+          $ref: "#/components/schemas/GenerationSettingsResponse"
+        debug:
+          $ref: "#/components/schemas/GenerateDebugInfo"
+
+    SseMetaEvent:
+      type: object
+      required: [ok, stream, saved]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        stream:
+          type: boolean
+          const: true
+        saved:
+          type: boolean
+          const: false
+
+    SseTokenEvent:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          description: Дельта текста от провайдера
+
+    SseDoneEvent:
+      type: object
+      required: [ok, saved, assistantMessage, chat]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        saved:
+          type: boolean
+          const: true
+        assistantMessage:
+          $ref: "#/components/schemas/HeadlessMessageResponse"
+        chat:
+          $ref: "#/components/schemas/Chat"
+
+    SseErrorEvent:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: string
+          enum:
+            - LLM provider request failed
+            - Generation failed
+
+x-implementation-notes:
+  router: src/endpoints/headless/index.js
+  mount: "src/server-startup.js — app.use('/api/headless', headlessRouter)"
+  middleware-chain:
+    - setUserDataMiddleware
+    - csrfSynchronisedProtection (если disableCsrf=false)
+    - requireLoginMiddleware
+  services:
+    chats: src/endpoints/headless/chats.js
+    characters: src/endpoints/headless/characters.js
+    generation: src/endpoints/headless/generation.js
+    prompt: src/endpoints/headless/prompt.js
+    locks: src/endpoints/headless/locks.js
+    storage-errors: src/endpoints/headless/storage-errors.js
+    sse: src/endpoints/headless/sse.js
+  storage:
+    interface: src/chat-storage/chat-store.js
+    factory: src/chat-storage/index.js — getChatStore()
+    chat-ref-mapping: src/endpoints/headless/chat-refs.js
+  not-implemented:
+    - HEADLESS_API_KEY / Authorization Bearer
+    - POST rename chat
+    - POST delete chat
+    - CSRF exemption for headless routes
+    - version field in HTTP responses
+    - group chats
+  known-error-strings:
+    - Invalid character id
+    - Character not found
+    - Invalid chat id
+    - Chat not found
+    - Message is required
+    - Invalid provider config
+    - LLM provider request failed
+    - Failed to list characters
+    - Failed to load character
+    - Failed to list chats
+    - Failed to create chat
+    - Failed to load chat
+    - Failed to append message
+    - Failed to build prompt
+    - Generation failed
+    - Failed to read provider status
+
+x-storage-http-status-mapping:
+  description: Маппинг исключений ChatStore в HTTP (headlessStorageHttpStatus)
+  mapping:
+    ChatValidationError: 400
+    ChatNotFoundError: 404
+    ChatAlreadyExistsError: 409
+    ChatConflictError: 409
+    ChatDuplicateRequestError: 409
+    ChatStorageUnavailableError: 503
+    default: 500
+
+x-chat-id-encoding:
+  algorithm: base64url
+  payload-schema:
+    type: object
+    required: [characterId, chatFile]
+    properties:
+      characterId:
+        type: string
+        description: Безопасное PNG-имя после assertSafeCharacterId
+      chatFile:
+        type: string
+        description: Basename с расширением .jsonl, без path separators
