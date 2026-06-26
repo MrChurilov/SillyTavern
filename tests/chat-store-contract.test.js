@@ -115,3 +115,49 @@ if (!testDatabaseUrl) {
         expect(testDatabaseUrl).toBeUndefined();
     });
 }
+
+const testMongoUrl = process.env.TEST_MONGODB_URL;
+
+const describeMongoContract = testMongoUrl ? describe : describe.skip;
+
+describeMongoContract('chat store contract (mongo)', () => {
+    /** @type {import('mongodb').MongoClient | null} */
+    let client;
+    /** @type {import('mongodb').Db | null} */
+    let db;
+    /** @type {import('../src/chat-storage/providers/mongo-chat-store.js').MongoChatStore | null} */
+    let store;
+    /** @type {string} */
+    let databaseName;
+
+    beforeEach(async () => {
+        const { assertSafeTestMongoUrl, createIsolatedMongoDatabase, createMongoDatabaseName } = await import('./helpers/mongo-isolated-database.js');
+        assertSafeTestMongoUrl(testMongoUrl);
+        databaseName = createMongoDatabaseName('chat_contract');
+        const resources = await createIsolatedMongoDatabase(testMongoUrl, databaseName);
+        client = resources.client;
+        db = resources.db;
+        const { MongoChatStore } = await import('../src/chat-storage/providers/mongo-chat-store.js');
+        store = new MongoChatStore({ client, db });
+    });
+
+    afterEach(async () => {
+        if (store && typeof store.shutdown === 'function') {
+            await store.shutdown();
+            store = null;
+        }
+        const { dropIsolatedMongoDatabase } = await import('./helpers/mongo-isolated-database.js');
+        await dropIsolatedMongoDatabase({ client, databaseName });
+        client = null;
+        db = null;
+        databaseName = '';
+    });
+
+    registerSharedContractTests(() => /** @type {import('../src/chat-storage/chat-store.js').ChatStore} */ (store), 'mongo');
+});
+
+if (!testMongoUrl) {
+    test('mongo contract suite skipped without TEST_MONGODB_URL', () => {
+        expect(testMongoUrl).toBeUndefined();
+    });
+}

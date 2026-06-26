@@ -3,6 +3,7 @@ import { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage
 import { JsonlChatStore } from './providers/jsonl-chat-store.js';
 
 export { PostgresChatStore } from './providers/postgres-chat-store.js';
+export { MongoChatStore } from './providers/mongo-chat-store.js';
 export { JsonlChatStore } from './providers/jsonl-chat-store.js';
 export { ChatStoreRegistry } from './chat-store-registry.js';
 export { loadChatStorageConfig, validateChatStorageConfig } from './chat-storage-config.js';
@@ -74,6 +75,11 @@ export async function initChatStorage(options = {}) {
         }
     }
 
+    if (config.driver === 'mongo') {
+        const { prepareMongoRuntime } = await import('./mongo/mongo-runtime-init.js');
+        await prepareMongoRuntime(registry);
+    }
+
     try {
         validateChatStorageConfig(config, registry);
         activeStore = selectActiveChatStore(registry, config);
@@ -83,6 +89,10 @@ export async function initChatStorage(options = {}) {
         const { shutdownPostgresPool, isSharedPostgresPoolInitialized } = await import('./postgres/postgres-client.js');
         if (isSharedPostgresPoolInitialized()) {
             await shutdownPostgresPool();
+        }
+        const { shutdownMongoClient, isSharedMongoClientInitialized } = await import('./mongo/mongo-client.js');
+        if (isSharedMongoClientInitialized()) {
+            await shutdownMongoClient();
         }
         throw error;
     }
@@ -144,4 +154,6 @@ export async function resetChatStoreForTests() {
     shutdownComplete = false;
     const { shutdownPostgresPool } = await import('./postgres/postgres-client.js');
     await shutdownPostgresPool();
+    const { shutdownMongoClient } = await import('./mongo/mongo-client.js');
+    await shutdownMongoClient();
 }

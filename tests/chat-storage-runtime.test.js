@@ -63,18 +63,46 @@ describe('chat storage runtime', () => {
 
     test('unknown driver fails startup without creating a pool', async () => {
         const previousDriver = process.env.SILLYTAVERN_CHATSTORAGE_DRIVER;
-        process.env.SILLYTAVERN_CHATSTORAGE_DRIVER = 'mongo';
+        process.env.SILLYTAVERN_CHATSTORAGE_DRIVER = 'unknown_driver';
 
         try {
             const { initChatStorage } = await import('../src/chat-storage/index.js');
             const { isSharedPostgresPoolInitialized } = await import('../src/chat-storage/postgres/postgres-client.js');
+            const { isSharedMongoClientInitialized } = await import('../src/chat-storage/mongo/mongo-client.js');
             await expect(initChatStorage()).rejects.toThrow(/Unknown chat storage driver/);
             expect(isSharedPostgresPoolInitialized()).toBe(false);
+            expect(isSharedMongoClientInitialized()).toBe(false);
         } finally {
             if (previousDriver === undefined) {
                 delete process.env.SILLYTAVERN_CHATSTORAGE_DRIVER;
             } else {
                 process.env.SILLYTAVERN_CHATSTORAGE_DRIVER = previousDriver;
+            }
+        }
+    });
+
+    test('jsonl startup does not initialize a MongoDB client', async () => {
+        const previousDriver = process.env.SILLYTAVERN_CHATSTORAGE_DRIVER;
+        const previousMongoUrl = process.env.MONGODB_URL;
+        delete process.env.SILLYTAVERN_CHATSTORAGE_DRIVER;
+        process.env.MONGODB_URL = 'mongodb://127.0.0.1:27017/synthetic';
+
+        try {
+            const { initChatStorage } = await import('../src/chat-storage/index.js');
+            const { isSharedMongoClientInitialized } = await import('../src/chat-storage/mongo/mongo-client.js');
+            const store = await initChatStorage();
+            expect(store.name).toBe('jsonl');
+            expect(isSharedMongoClientInitialized()).toBe(false);
+        } finally {
+            if (previousDriver === undefined) {
+                delete process.env.SILLYTAVERN_CHATSTORAGE_DRIVER;
+            } else {
+                process.env.SILLYTAVERN_CHATSTORAGE_DRIVER = previousDriver;
+            }
+            if (previousMongoUrl === undefined) {
+                delete process.env.MONGODB_URL;
+            } else {
+                process.env.MONGODB_URL = previousMongoUrl;
             }
         }
     });

@@ -18,10 +18,16 @@ const ROUTE_FILES = [
 const FORBIDDEN_PATTERNS = [
     /from\s+['"].*\/providers\/jsonl-chat-store/,
     /from\s+['"].*\/providers\/postgres-chat-store/,
+    /from\s+['"].*\/providers\/mongo-chat-store/,
+    /from\s+['"].*\/mongo\/mongo-client/,
+    /from\s+['"].*\/mongo\/mongo-runtime/,
+    /from\s+['"].*\/mongo\/mongo-indexes/,
     /\bnew\s+JsonlChatStore\b/,
     /\bnew\s+PostgresChatStore\b/,
+    /\bnew\s+MongoChatStore\b/,
     /chatStorage\.driver\s*===\s*['"]postgres['"]/,
     /chatStorage\.driver\s*===\s*['"]jsonl['"]/,
+    /chatStorage\.driver\s*===\s*['"]mongo['"]/,
     /\btrySaveChat\s*\(/,
     /\bgetChatData\s*\(/,
 ];
