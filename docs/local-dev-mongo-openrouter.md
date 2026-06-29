@@ -18,13 +18,14 @@ cd SillyTavern
 npm install
 Copy-Item .env.example .env.local
 notepad .env.local
+.\scripts\dev\write-openrouter-secret.ps1
 .\scripts\dev\start-local-mongo-openrouter.ps1
 ```
 
 The bootstrap script will:
 
 1. Start or reuse Docker container `sillytavern-mongo-test` (MongoDB 7, replica set `rs0`, port `27018`)
-2. Write your OpenRouter key into `data/default-user/secrets.json`
+2. Write your OpenRouter key into `data/default-user/secrets.json` (also runnable separately via `write-openrouter-secret.ps1` — no Mongo required)
 3. Set chat-storage env vars and run `npm start`
 
 Open the UI at [http://127.0.0.1:8000](http://127.0.0.1:8000).
@@ -81,6 +82,27 @@ chat_messages
 chat_write_requests
 ```
 
+**Example filters:**
+
+Active sessions:
+
+```json
+{
+  "deleted_at": null
+}
+```
+
+Messages containing text:
+
+```json
+{
+  "message_text": {
+    "$regex": "text",
+    "$options": "i"
+  }
+}
+```
+
 ## What is stored where
 
 | Location | Contents |
@@ -105,6 +127,7 @@ Checks Docker, Mongo replica set, transactions, `.env.local`, secrets file, port
 | Replica set not PRIMARY | `docker logs sillytavern-mongo-test`; wait a few seconds and run `check-local-stack.ps1` |
 | Port 27018 busy | Stop the conflicting process or change host port manually (not supported by bootstrap) |
 | OpenRouter key missing | Copy `.env.example` → `.env.local`, set `OPENROUTER_API_KEY`, run `write-openrouter-secret.ps1` |
+| PowerShell execution policy blocks script | `powershell -ExecutionPolicy Bypass -File .\scripts\dev\<script>.ps1` |
 | Model not selected in UI | Open Text Generation settings, choose OpenRouter API and a model |
 | Console client shows `configured=false` | Ensure Tavern is running and OpenRouter key is in `secrets.json` |
 | MongoDB Compass cannot connect | Use replica-set URL with `directConnection=true` as shown above |
