@@ -55,6 +55,10 @@ public/scripts/extensions/third-party
 /certs
 .aider*
 .env
+.env.local
+.env.*.local
+!.env.example
+data/*/secrets.json
 /StartDev.bat
 yarn.lock
 *.code-workspace
