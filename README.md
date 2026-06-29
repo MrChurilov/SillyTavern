@@ -2,204 +2,295 @@
 
 LLM Frontend for Power Users
 
-## Local dev quick start: MongoDB + OpenRouter
+## Local dev quick start: fully headless MongoDB + OpenRouter
 
-Windows/PowerShell guide for running SillyTavern with **MongoDB chat storage** and **OpenRouter**. For full details see [docs/local-dev-mongo-openrouter.md](docs/local-dev-mongo-openrouter.md).
+Cross-platform local setup with **MongoDB chat storage**, **OpenRouter** from `.env.local`, and **no UI required** for the basic flow. Full details: [docs/local-dev-mongo-openrouter.md](docs/local-dev-mongo-openrouter.md).
 
 ### Requirements
 
 - **Node.js** >= 20 and **npm** (`package.json` `engines.node`)
-- **Docker Desktop** (local MongoDB replica set)
-- **PowerShell** 5.1+
+- **Git**
+- **Docker Desktop** (Windows, macOS) or **Docker Engine** (Linux) — daemon must be running
 - **OpenRouter API key** from [openrouter.ai](https://openrouter.ai/)
 - **MongoDB Compass** (optional, for inspecting chat data)
 
-### 1. Clone and install
+Platform notes:
 
-```powershell
+| Platform | Terminal | Docker |
+|----------|----------|--------|
+| **Windows** | PowerShell or Windows Terminal | Docker Desktop must be started |
+| **macOS** | Terminal | Docker Desktop must be started |
+| **Linux** | any shell | Docker Engine installed and available to your user (`docker ps` works) |
+
+All bootstrap commands below use **Node/npm** and are identical on Windows, macOS, and Linux. `scripts/dev/*.ps1` are optional Windows wrappers only — use `npm run dev:*` as the canonical interface.
+
+### Clone and install
+
+```bash
 git clone <repo-url>
 cd SillyTavern
 npm install
 ```
 
-### 2. Create local env file
+### Create local env
+
+```bash
+npm run dev:init
+```
+
+Creates `.env.local` from `.env.example` if the file does not exist yet (never overwrites an existing file).
+
+Edit `.env.local` on your platform:
+
+**Windows (PowerShell):**
 
 ```powershell
-Copy-Item .env.example .env.local
 notepad .env.local
 ```
 
-Then set your real key (replace the placeholder):
+**macOS:**
+
+```bash
+open -e .env.local
+```
+
+**Linux:**
+
+```bash
+nano .env.local
+```
+
+or:
+
+```bash
+xdg-open .env.local
+```
+
+### Configure `.env.local`
+
+Minimal example (placeholders only — use your real key):
 
 ```dotenv
+SILLYTAVERN_CHATSTORAGE_DRIVER=mongo
+MONGODB_URL=mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true
+SILLYTAVERN_CHATSTORAGE_MONGO_DATABASENAME=sillytavern_dev
+SILLYTAVERN_BASE_URL=http://127.0.0.1:8000
+
+SILLYTAVERN_LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=sk-or-v1-your-real-key-here
+OPENROUTER_MODEL=google/gemma-4-26b-a4b-it
 ```
 
-- **`.env.example`** is committed — template only, no real secrets.
-- **`.env.local`** is local developer config — **never commit** it.
-- Never paste real API keys into README, issues, logs, or git.
+- **`OPENROUTER_API_KEY`** — your real developer key (never commit).
+- **`OPENROUTER_MODEL`** — OpenRouter **model id** from [openrouter.ai/models](https://openrouter.ai/models) (example: `google/gemma-4-26b-a4b-it`), not a display name.
+- **`.env.local`** is gitignored — **never commit** it.
 
-Other variables in `.env.example` (Mongo URL, database name) usually work as-is for local dev.
+The basic local setup is **fully headless**. OpenRouter provider and model are configured from `.env.local`. The UI is optional for manual debugging only.
 
-### 3. Write OpenRouter key into SillyTavern secrets
+### Start local fully headless stack
+
+```bash
+npm run dev:local
+```
+
+This command:
+
+1. Validates `.env.local` (provider, key, model — rejects placeholders)
+2. Starts or reuses Docker container **`sillytavern-mongo-test`** (`mongo:7`, port **27018**)
+3. Initializes replica set **`rs0`** and waits for **PRIMARY**
+4. Verifies Mongo ping and transactions
+5. Runs provider configuration — writes OpenRouter key to `data/default-user/secrets.json`, patches `data/default-user/settings.json` for Chat Completion + OpenRouter model
+6. Starts Tavern with Mongo env vars and **`HEADLESS_PROVIDER_*`** (`node server.js --disableCsrf`, local dev only)
+
+Expected output (model id matches your `.env.local`):
+
+```text
+MongoDB: OK
+Replica set: rs0 PRIMARY
+Chat storage driver: mongo
+Database: sillytavern_dev
+LLM provider: OpenRouter
+OpenRouter model: google/gemma-4-26b-a4b-it
+OpenRouter key: configured
+Tavern: http://127.0.0.1:8000
+Console client: npm run dev:console
+```
+
+Leave this terminal open. Press **Ctrl+C** to stop Tavern (Mongo container keeps running).
+
+### Run headless console
+
+In a **second terminal** (same repo directory):
+
+```bash
+npm run dev:console
+```
+
+Expected startup:
+
+```text
+Headless: ok
+Provider: configured true
+  model: google/gemma-4-26b-a4b-it
+  baseUrl: https://openrouter.ai/api/v1
+
+Generation: streaming
+```
+
+Then: pick a character → create or open a chat → type a message. The assistant reply **streams token-by-token** in the terminal. **No UI** is required for this flow.
+
+Streaming debug (optional):
+
+```bash
+# macOS / Linux
+HEADLESS_CONSOLE_DEBUG_STREAM=1 npm run dev:console
+```
 
 ```powershell
-.\scripts\dev\write-openrouter-secret.ps1
+# Windows PowerShell
+$env:HEADLESS_CONSOLE_DEBUG_STREAM="1"; npm run dev:console
 ```
 
-This step **does not require MongoDB** or Docker. It:
+### Check provider status
 
-- reads `OPENROUTER_API_KEY` from `.env.local`;
-- writes the key into `data/default-user/secrets.json` under **`api_key_openrouter`**;
-- preserves other secrets already in that file;
-- prints only a **masked** key (never the full value).
+Cross-platform (Node 18+ `fetch`, no PowerShell required):
 
-`data/default-user/secrets.json` is generated locally — **never commit** it.
-
-If PowerShell blocks the script:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\dev\write-openrouter-secret.ps1
+```bash
+node -e "fetch('http://127.0.0.1:8000/api/headless/provider/status').then(r=>r.json()).then(j=>console.log(JSON.stringify(j,null,2))).catch(e=>{console.error(e.message);process.exit(1)})"
 ```
 
-### 4. Start local Mongo + Tavern
-
-```powershell
-.\scripts\dev\start-local-mongo-openrouter.ps1
-```
-
-This script:
-
-- starts or reuses Docker container **`sillytavern-mongo-test`** (`mongo:7`, port **27018**);
-- initializes replica set **`rs0`** and waits for **PRIMARY**;
-- uses MongoDB URL `mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true`;
-- uses database **`sillytavern_dev`**;
-- calls `write-openrouter-secret.ps1` again if needed;
-- exports `SILLYTAVERN_CHATSTORAGE_DRIVER`, `MONGODB_URL`, `SILLYTAVERN_CHATSTORAGE_MONGO_DATABASENAME`;
-- runs **`npm start`**.
-
-Leave this terminal open while Tavern is running. Press Ctrl+C to stop.
-
-### 5. Open Tavern UI
-
-```
-http://127.0.0.1:8000
-```
-
-The bootstrap automates the OpenRouter **API key**, but you still need to pick the provider and model in the UI (first launch):
-
-1. **Text Generation** → **API Type**: Chat Completion
-2. **Source**: OpenRouter
-3. **Model**: choose any OpenRouter model you want to use
-
-Without a selected model, generation may not work even when the key is configured.
-
-### 6. Run console client
-
-With Tavern already running:
-
-```powershell
-node .\scripts\headless-demo-chat.mjs --base-url http://127.0.0.1:8000
-```
-
-Expected flow:
-
-1. List or select a character
-2. Create or open a chat
-3. Send a message
-4. Receive a generated reply (requires OpenRouter key **and** model selected in the UI)
-
-### 7. Inspect MongoDB in Compass
-
-**Connection string:**
-
-```
-mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true
-```
-
-**Database:**
-
-```
-sillytavern_dev
-```
-
-**Collections:**
-
-```
-chat_sessions
-chat_messages
-chat_write_requests
-```
-
-Example filters:
-
-Active sessions (not soft-deleted):
+Expected when Tavern is running and `.env.local` is configured:
 
 ```json
 {
-  "deleted_at": null
-}
-```
-
-Messages containing text:
-
-```json
-{
-  "message_text": {
-    "$regex": "text",
-    "$options": "i"
+  "ok": true,
+  "configured": true,
+  "provider": {
+    "type": "openai-compatible",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "model": "google/gemma-4-26b-a4b-it",
+    "hasApiKey": true
   }
 }
 ```
 
-### 8. Diagnostics
+### Inspect MongoDB
 
-```powershell
-.\scripts\dev\check-local-stack.ps1
+**MongoDB Compass** connection string:
+
+```text
+mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true
 ```
 
-Checks:
+**Database:** `sillytavern_dev`
 
-- Docker available
-- `sillytavern-mongo-test` container running and correctly configured
-- replica set `rs0` is **PRIMARY**
-- Mongo host ping and transaction support
-- `.env.local` exists and `OPENROUTER_API_KEY` is set
-- OpenRouter secret present in `secrets.json`
-- port **8000** listening (when Tavern is up)
-- `/api/headless/characters` responds (when Tavern is up)
+**Collections:** `chat_sessions`, `chat_messages`, `chat_write_requests`
 
-### 9. What is stored where
+**mongosh** (via Docker, all platforms):
+
+```bash
+docker exec sillytavern-mongo-test mongosh --quiet sillytavern_dev --eval "db.chat_messages.find({},{message_text:1,sequence:1,role:1,created_at:1}).sort({created_at:-1}).limit(5).toArray()"
+```
+
+### Diagnostics
+
+Before Tavern is running:
+
+```bash
+npm run dev:check
+```
+
+Port 8000 and Headless API checks show **`[WARN]`** (exit code **0**).
+
+After `npm run dev:local` is running:
+
+```bash
+npm run dev:check -- --require-server
+```
+
+Should show all checks **`[OK]`**, including provider `configured=true`.
+
+Manual provider re-configuration (diagnostics):
+
+```bash
+npm run dev:configure-provider
+npm run dev:write-openrouter-secret
+```
+
+### Platform differences
+
+- **Commands** — identical everywhere (`npm run dev:*` → `scripts/dev/*.mjs`).
+- **`.ps1` wrappers** — optional on Windows; not required.
+- **Port troubleshooting** — see below.
+
+**Windows — port 8000 busy:**
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000 -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess
+Get-Process -Id <PID>
+Stop-Process -Id <PID> -Force
+```
+
+Fallback:
+
+```cmd
+netstat -ano | findstr :8000
+tasklist /FI "PID eq <PID>"
+taskkill /PID <PID> /F
+```
+
+**macOS / Linux — port 8000 busy:**
+
+```bash
+lsof -iTCP:8000 -sTCP:LISTEN -n -P
+kill <PID>
+```
+
+Linux fallback:
+
+```bash
+ss -ltnp | grep ':8000'
+kill <PID>
+```
+
+### Security
+
+- **Never commit** `.env.local`
+- **Never commit** `data/default-user/secrets.json`
+- **Never commit** `data/default-user/settings.json`
+- **Never commit** real OpenRouter keys (README, issues, PRs, logs, or `runs/**`)
+- **`runs/**`** — local verification artifacts; gitignored; do not commit
+- Do not expose local Tavern (**port 8000**) on untrusted networks
+- **Headless API key authentication** is not implemented yet — for public/backend deployment, add Headless API key auth later
+- External backends should call the **Headless API** (`/api/headless/...`), not write directly to MongoDB
+
+### What is stored where
 
 | Location | Purpose |
 |----------|---------|
 | `.env.example` | Committed template, no secrets |
-| `.env.local` | Local developer config (OpenRouter key), **never commit** |
-| `data/default-user/secrets.json` | SillyTavern secrets, written from `.env.local`, **never commit** |
+| `.env.local` | Local developer config (real OpenRouter key + model), **never commit** |
+| `data/default-user/secrets.json` | OpenRouter API key (`api_key_openrouter`), generated from `.env.local`, **never commit** |
+| `data/default-user/settings.json` | Chat Completion source + OpenRouter model, patched by bootstrap, **never commit** |
 | MongoDB (`sillytavern_dev`) | Chat sessions, messages, write-idempotency records |
-| `scripts/dev/*` | Local bootstrap and diagnostics |
+| Server process env (`HEADLESS_PROVIDER_*`) | Headless API default LLM provider (set by `npm run dev:local`) |
+| `scripts/dev/*` | Cross-platform bootstrap and diagnostics |
 
-### 10. Security notes
-
-- Never commit **`.env.local`** or **`data/default-user/secrets.json`**
-- Never paste real OpenRouter keys into README, issues, PRs, or logs
-- Do not expose local Tavern (port **8000**) on untrusted networks
-- **Headless API key authentication** is not implemented yet
-- External backends should call the **Headless API** (`/api/headless/...`), not write directly to MongoDB
-
-### 11. Troubleshooting
+### Troubleshooting
 
 | Problem | What to try |
 |---------|-------------|
-| Docker daemon is not running | Start Docker Desktop, wait until ready, re-run bootstrap |
-| Port **27018** is busy | Stop the conflicting process/container; do not change bootstrap ports without updating `.env.local` |
-| Mongo replica set is not PRIMARY | Wait a few seconds; `docker logs sillytavern-mongo-test`; run `check-local-stack.ps1` |
-| `.env.local` not found | `Copy-Item .env.example .env.local` and set `OPENROUTER_API_KEY` |
-| `OPENROUTER_API_KEY` is placeholder or missing | Edit `.env.local` with a real key; run `write-openrouter-secret.ps1` |
-| PowerShell execution policy blocks script | `powershell -ExecutionPolicy Bypass -File .\scripts\dev\<script>.ps1` |
-| UI opens but model does not answer | Select OpenRouter source + model in Text Generation; verify key at openrouter.ai |
-| Console client shows generation not configured | Ensure Tavern is running, secrets written, and OpenRouter + model set in UI |
-| MongoDB Compass cannot connect | Use the replica-set URL with `directConnection=true` exactly as shown above |
+| Docker daemon not running | Start Docker Desktop / Engine, wait until `docker ps` works, re-run `npm run dev:local` |
+| Port **8000** busy | Free the port (see Platform differences), re-run `npm run dev:local` |
+| Port **27018** busy | Stop conflicting container/process; bootstrap expects host port 27018 |
+| `.env.local` missing | `npm run dev:init`, then edit key + model |
+| `OPENROUTER_API_KEY` placeholder | Set a real key in `.env.local` |
+| `OPENROUTER_MODEL` missing/invalid | Set a valid model id (e.g. `google/gemma-4-26b-a4b-it`) |
+| Provider `configured false` | Fix `.env.local`, `npm run dev:configure-provider`, restart `npm run dev:local` |
+| OpenRouter **502** / upstream error | Bootstrap can still be OK; check key, model, billing at openrouter.ai |
+| MongoDB Compass cannot connect | Use replica-set URL with `directConnection=true` exactly as shown |
+| Log: `Instantiated the tokenizer for llama` | Normal tokenizer init unless followed by an error |
+| Stream appears all at once | `HEADLESS_CONSOLE_DEBUG_STREAM=1 npm run dev:console`; do not use `--no-stream` |
 
 ## Resources
 

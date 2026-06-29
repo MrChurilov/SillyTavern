@@ -16,4 +16,7 @@ export function setupSseHeaders(res) {
 export function writeSseEvent(res, event, data) {
     res.write(`event: ${event}\n`);
     res.write(`data: ${JSON.stringify(data)}\n\n`);
+    if (typeof res.flush === 'function') {
+        res.flush();
+    }
 }

@@ -13,6 +13,14 @@ const DEFAULT_TEMPERATURE = 0.9;
 const DEFAULT_TOP_P = 0.9;
 
 /**
+ * @returns {boolean}
+ */
+function isStreamDebugEnv() {
+    const value = process.env.HEADLESS_CONSOLE_DEBUG_STREAM?.trim().toLowerCase();
+    return value === '1' || value === 'true' || value === 'yes';
+}
+
+/**
  * @param {string[]} argv
  * @returns {boolean}
  */
@@ -40,6 +48,7 @@ function printCliUsage() {
     console.log('  --top-p <n>');
     console.log('  --no-stream');
     console.log('  --stream-debug');
+    console.log('  Env: HEADLESS_CONSOLE_DEBUG_STREAM=1');
     console.log('  --list-only');
     console.log('  --help, -h');
     console.log('');
@@ -68,7 +77,7 @@ function parseArgs(argv) {
     let temperature = DEFAULT_TEMPERATURE;
     let topP = DEFAULT_TOP_P;
     let stream = true;
-    let streamDebug = false;
+    let streamDebug = isStreamDebugEnv();
 
     for (let i = 2; i < argv.length; i++) {
         const arg = argv[i];
@@ -555,11 +564,24 @@ async function generateReply(baseUrl, chatId, message, settings) {
  * @param {string} message
  * @param {{ temperature: number, top_p: number, max_tokens: number }} settings
  * @param {(content: string) => void} onToken
- * @returns {Promise<{ ok: true, done: object } | { ok: false, error: string }>}
+ * @param {{ debug?: boolean }} [options]
+ * @returns {Promise<{ ok: true, done: object, stats?: object } | { ok: false, error: string, status?: number, stats?: object }>}
  */
-async function generateReplyStream(baseUrl, chatId, message, settings, onToken) {
+async function generateReplyStream(baseUrl, chatId, message, settings, onToken, options = {}) {
     const path = chatApiPath(chatId, '/generate-stream');
     const url = `${baseUrl}${path}`;
+    const debug = Boolean(options.debug);
+    const stats = {
+        endpoint: path,
+        contentType: null,
+        streamingMode: 'sse',
+        chunkCount: 0,
+        tokenEventCount: 0,
+        firstChunkMs: null,
+        totalMs: null,
+        completionReason: null,
+    };
+    const startedAt = Date.now();
 
     let response;
     try {
@@ -570,16 +592,33 @@ async function generateReplyStream(baseUrl, chatId, message, settings, onToken) 
         });
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        return { ok: false, error: `POST ${path}: ${msg}` };
+        return { ok: false, error: `POST ${path}: ${msg}`, stats: debug ? stats : undefined };
     }
+
+    stats.contentType = response.headers.get('content-type');
 
     if (!response.ok) {
         const error = await formatHttpError(response, path);
-        return { ok: false, error };
+        return {
+            ok: false,
+            error,
+            status: response.status,
+            stats: debug ? stats : undefined,
+        };
     }
 
     if (!response.body) {
-        return { ok: false, error: `POST ${path}: empty response body` };
+        return {
+            ok: false,
+            error: `POST ${path}: empty response body`,
+            stats: debug ? stats : undefined,
+        };
+    }
+
+    if (debug) {
+        console.error(`[stream-debug] endpoint: POST ${path}`);
+        console.error(`[stream-debug] content-type: ${stats.contentType ?? '(none)'}`);
+        console.error('[stream-debug] streaming mode: sse (event: token|done|error)');
     }
 
     const reader = response.body.getReader();
@@ -588,22 +627,38 @@ async function generateReplyStream(baseUrl, chatId, message, settings, onToken) 
 
     /**
      * @param {{ event: string, data: object }} parsed
-     * @returns {{ ok: true, done: object } | { ok: false, error: string } | null}
+     * @returns {{ ok: true, done: object, stats?: object } | { ok: false, error: string, stats?: object } | null}
      */
     const handleParsedEvent = (parsed) => {
         const { event, data } = parsed;
 
         if (event === 'token') {
             if (data && typeof data.content === 'string') {
+                stats.tokenEventCount += 1;
+                if (stats.firstChunkMs === null) {
+                    stats.firstChunkMs = Date.now() - startedAt;
+                }
                 onToken(data.content);
             }
             return null;
         }
         if (event === 'error') {
-            return { ok: false, error: formatApiError(data) };
+            stats.completionReason = 'error';
+            stats.totalMs = Date.now() - startedAt;
+            return {
+                ok: false,
+                error: formatApiError(data),
+                stats: debug ? stats : undefined,
+            };
         }
         if (event === 'done') {
-            return { ok: true, done: data };
+            stats.completionReason = 'done';
+            stats.totalMs = Date.now() - startedAt;
+            return {
+                ok: true,
+                done: data,
+                stats: debug ? stats : undefined,
+            };
         }
         return null;
     };
@@ -614,6 +669,8 @@ async function generateReplyStream(baseUrl, chatId, message, settings, onToken) 
             if (done) {
                 break;
             }
+
+            stats.chunkCount += 1;
 
             buffer += decoder.decode(value, { stream: true });
             buffer = normalizeSseText(buffer);
@@ -648,11 +705,34 @@ async function generateReplyStream(baseUrl, chatId, message, settings, onToken) 
             }
         }
 
-        return { ok: false, error: 'Stream ended without done event' };
+        stats.completionReason = 'ended_without_done';
+        stats.totalMs = Date.now() - startedAt;
+        return {
+            ok: false,
+            error: 'Stream ended without done event',
+            stats: debug ? stats : undefined,
+        };
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        return { ok: false, error: msg };
+        stats.completionReason = 'exception';
+        stats.totalMs = Date.now() - startedAt;
+        return {
+            ok: false,
+            error: msg,
+            stats: debug ? stats : undefined,
+        };
     }
+}
+
+/**
+ * @param {object} stats
+ */
+function printStreamDebugStats(stats) {
+    console.error(`[stream-debug] http chunks read: ${stats.chunkCount}`);
+    console.error(`[stream-debug] token events: ${stats.tokenEventCount}`);
+    console.error(`[stream-debug] first token after: ${stats.firstChunkMs ?? 'n/a'} ms`);
+    console.error(`[stream-debug] total time: ${stats.totalMs ?? 'n/a'} ms`);
+    console.error(`[stream-debug] completion: ${stats.completionReason ?? 'n/a'}`);
 }
 
 /**
@@ -715,28 +795,33 @@ async function chatLoop(rl, baseUrl, character, chatId, genOptions) {
         const settings = buildGenerationSettings(genOptions);
 
         if (genOptions.stream) {
-            console.log(`${label} is typing...`);
-            console.log(`${label}:`);
+            rl.pause();
+            process.stdout.write(`${label}: `);
 
-            let streamEventCount = 0;
-            let streamCharCount = 0;
+            const result = await generateReplyStream(
+                baseUrl,
+                chatId,
+                line,
+                settings,
+                (token) => {
+                    process.stdout.write(token);
+                },
+                { debug: genOptions.streamDebug },
+            );
 
-            const result = await generateReplyStream(baseUrl, chatId, line, settings, (token) => {
-                if (genOptions.streamDebug) {
-                    streamEventCount += 1;
-                    streamCharCount += token.length;
-                }
-                process.stdout.write(token);
-            });
-            console.log('');
+            process.stdout.write('\n\n');
+            rl.resume();
 
-            if (genOptions.streamDebug) {
-                console.log(`Stream events: ${streamEventCount}`);
-                console.log(`Stream chars: ${streamCharCount}`);
+            if (genOptions.streamDebug && result.stats) {
+                printStreamDebugStats(result.stats);
             }
 
             if (!result.ok) {
-                console.log(result.error);
+                if (result.status) {
+                    console.log(`Generation failed (HTTP ${result.status}): ${result.error}`);
+                } else {
+                    console.log(result.error);
+                }
                 continue;
             }
 

@@ -133,7 +133,13 @@
         "plugins:install": "node plugins install",
         "chat-storage:migrate": "node scripts/chat-storage-migrate.mjs",
         "chat-storage:import-jsonl": "node scripts/import-jsonl-chats-to-postgres.mjs",
-        "chat-storage:smoke-postgres": "node scripts/chat-storage-postgres-smoke.mjs"
+        "chat-storage:smoke-postgres": "node scripts/chat-storage-postgres-smoke.mjs",
+        "dev:init": "node scripts/dev/init-local-env.mjs",
+        "dev:write-openrouter-secret": "node scripts/dev/write-openrouter-secret.mjs",
+        "dev:configure-provider": "node scripts/dev/configure-headless-provider.mjs",
+        "dev:local": "node scripts/dev/start-local-mongo-openrouter.mjs",
+        "dev:check": "node scripts/dev/check-local-stack.mjs",
+        "dev:console": "node scripts/dev/headless-console.mjs"
     },
     "bin": {
         "sillytavern": "./src/server-global.js"
