@@ -2316,6 +2316,17 @@ export async function deleteGroupChat(groupId, chatId, { jumpToNewChat = true } 
  * @returns {Promise<string[]>} List of imported file names
  */
 export async function importGroupChat(formData, { refresh = true } = {}) {
+    if (!selected_group) {
+        return [];
+    }
+
+    const group = groups.find(x => x.id === selected_group);
+    if (!group) {
+        return [];
+    }
+
+    formData.set('group_id', selected_group);
+
     const fetchResult = await fetch('/api/chats/group/import', {
         method: 'POST',
         headers: getRequestHeaders({ omitContentType: true }),

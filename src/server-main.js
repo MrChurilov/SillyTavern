@@ -41,6 +41,7 @@ import {
     loginPageMiddleware,
     migratePublicOverrides,
 } from './users.js';
+import { initChatStorage } from './chat-storage/index.js';
 
 import getWebpackServeMiddleware from './middleware/webpack-serve.js';
 import basicAuthMiddleware from './middleware/basicAuth.js';
@@ -282,6 +283,8 @@ setupPrivateEndpoints(app);
  * @returns {Promise<void>}
  */
 async function preSetupTasks() {
+    await initChatStorage();
+
     const version = await getVersion();
 
     // Print formatted header
@@ -317,6 +320,8 @@ async function preSetupTasks() {
     const exitProcess = async () => {
         if (isExiting) return;
         isExiting = true;
+        const { shutdownChatStorage } = await import('./chat-storage/index.js');
+        await shutdownChatStorage();
         await statsOnExit();
         if (typeof cleanupPlugins === 'function') {
             await cleanupPlugins();

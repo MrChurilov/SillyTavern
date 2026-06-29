@@ -19,6 +19,7 @@ public/scripts/extensions/third-party/
 public/stats.json
 /uploads/
 *.jsonl
+!tests/fixtures/chat-storage-postgres/**/*.jsonl
 /config.conf
 /config.yaml
 /config.conf.bak
@@ -54,7 +55,12 @@ public/scripts/extensions/third-party
 /certs
 .aider*
 .env
+.env.local
+.env.*.local
+!.env.example
+data/*/secrets.json
 /StartDev.bat
 yarn.lock
 *.code-workspace
 test-results/
+runs/

@@ -1,0 +1,7 @@
+{
+    "id": "synthetic-group-42",
+    "name": "Synthetic Group Fixture",
+    "chat_id": "synthetic-group-chat",
+    "chats": ["synthetic-group-chat"],
+    "members": []
+}
